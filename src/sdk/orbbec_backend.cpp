@@ -133,6 +133,17 @@ public:
         } catch (...) {
         }
         try {
+            // Point OrbbecSDK to the installed extensions directory (e.g. firmwareupdater) if present.
+#ifdef ROBOPARTY_EGO_DEFAULT_SDK_ROOT
+            const std::filesystem::path ext_dir =
+                std::filesystem::path(ROBOPARTY_EGO_DEFAULT_SDK_ROOT) / "lib" / "extensions";
+#else
+            const std::filesystem::path ext_dir = "/opt/roboparty/ego/sdk/lib/extensions";
+#endif
+            std::error_code ext_ec;
+            if (std::filesystem::is_directory(ext_dir, ext_ec)) {
+                ob::Context::setExtensionsDirectory(ext_dir.string().c_str());
+            }
             // Load RoboParty USB-only XML config (EnumerateNetDevice=false) so DeviceManager
             // never stalls ~2s on GVCP network discovery/teardown (RL-28 <=1s version latency),
             // while leaving vendor /opt/roboparty/ego/sdk/lib/OrbbecSDKConfig.xml verbatim (RL-08).
@@ -664,16 +675,23 @@ public:
             if (recovery_mode) {
                 boot_dev = std::move(dev);
             } else {
-                if (!dev->isPropertySupported(OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL, OB_PERMISSION_WRITE)) {
+                // OrbbecSDK v2.10.6+ exposes OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL (132, WRITE);
+                // locked V1.0 OrbbecSDK v2.9.0_20260807 registers OB_PROP_DEVICE_IN_RECOVERY_MODE_BOOL (133, WRITE).
+                OBPropertyID recovery_trigger_prop = OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL;
+                if (dev->isPropertySupported(OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL, OB_PERMISSION_WRITE)) {
+                    recovery_trigger_prop = OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL;
+                } else if (dev->isPropertySupported(OB_PROP_DEVICE_IN_RECOVERY_MODE_BOOL, OB_PERMISSION_WRITE)) {
+                    recovery_trigger_prop = OB_PROP_DEVICE_IN_RECOVERY_MODE_BOOL;
+                } else {
                     return Status::failure(
                         ErrorCode::ProtocolUnsupported,
-                        "Device does not support OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL (132)");
+                        "Device does not support writable recovery-mode trigger property (132/133)");
                 }
                 if (progress_cb) {
                     progress_cb(OtaStage::Prepare, 50, "Switching EGO device into EgoBoot recovery mode");
                 }
                 try {
-                    dev->setBoolProperty(OB_PROP_BOOT_INTO_RECOVERY_MODE_BOOL, true);
+                    dev->setBoolProperty(recovery_trigger_prop, true);
                 } catch (...) {
                     // Device reboots immediately; USB disconnect exception here is expected.
                 }

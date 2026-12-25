@@ -578,6 +578,14 @@ OtaResult OtaManager::execute(const OtaRequest& req, OtaProgressCallback progres
     res.dry_run = req.dry_run;
 
     auto emitStage = [&](OtaStage stage, int percent, const std::string& status, const std::string& detail) {
+        // Deduplicate repeated identical progress callbacks emitted per USB packet by OrbbecSDK.
+        if (!res.stages.empty()) {
+            const auto& last = res.stages.back();
+            if (last.stage == stage && last.percent == percent &&
+                last.status == status && last.detail == detail) {
+                return;
+            }
+        }
         res.stages.push_back(OtaStageEvent{stage, percent, status, detail});
         if (progress_cb) {
             progress_cb(stage, percent, detail);
