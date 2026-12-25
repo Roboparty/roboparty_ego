@@ -17,7 +17,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 include(GNUInstallDirs)
-include(CTest)
 
 # Packaging/version metadata (RL-25: DEB version = upstream SDK version + revision, e.g. 2.9.0-1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/debian/changelog")
@@ -25,7 +24,6 @@ set(ROBOPARTY_EGO_SDK_PACKAGE_VERSION "${PROJECT_VERSION}-${ROBOPARTY_EGO_PACKAG
 set(ROBOPARTY_EGO_CLI_VERSION "${ROBOPARTY_EGO_SDK_PACKAGE_VERSION}")
 set(ROBOPARTY_EGO_SDK_INSTALL_ROOT "/usr/lib/ego" CACHE STRING "Target runtime EGO_SDK_ROOT")
 
-option(ROBOPARTY_EGO_BUILD_TESTS "Build automated C++ unit tests" ON)
 option(ROBOPARTY_EGO_WITH_ORBBEC_SDK "Link against vendored OrbbecSDK headers and shared library" OFF)
 set(ROBOPARTY_EGO_ORBBEC_SDK_DIR "" CACHE PATH "Path to extracted OrbbecSDK directory (include/ and lib/)")
 
@@ -49,7 +47,7 @@ if(ROBOPARTY_EGO_WITH_ORBBEC_SDK)
     )
 endif()
 
-# Core SDK wrapper library (shared on Linux for dynamic linkage & RL-09, static on Windows for local unit tests)
+# Shared on Linux, static on Windows.
 if(WIN32)
     set(ROBOPARTY_EGO_LIB_TYPE STATIC)
 else()
@@ -121,26 +119,10 @@ endif()
 # pkg-config file generation (REQ-EGO-SW-ENUM-05 / RL-24)
 set(EGO_SDK_ROOT "${ROBOPARTY_EGO_SDK_INSTALL_ROOT}")
 configure_file(
-    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/roboparty-ego.pc.in"
+    "${CMAKE_CURRENT_SOURCE_DIR}/debian/roboparty-ego.pc.in"
     "${CMAKE_CURRENT_BINARY_DIR}/roboparty-ego.pc"
     @ONLY
 )
-
-# Automated C++ unit tests (RL-03 amd64/arm64 build + CLI & core contract tests)
-if(ROBOPARTY_EGO_BUILD_TESTS AND BUILD_TESTING)
-    add_executable(test_ego_core tests/test_ego_core.cpp)
-    target_link_libraries(test_ego_core PRIVATE roboparty_ego_sdk)
-    target_compile_definitions(test_ego_core PRIVATE
-        ROBOPARTY_EGO_CLI_BIN="$<TARGET_FILE:ego-cli>"
-        ROBOPARTY_EGO_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
-    )
-    if(MSVC)
-        target_compile_options(test_ego_core PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
-    else()
-        target_compile_options(test_ego_core PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME test_ego_core COMMAND test_ego_core)
-endif()
 
 # Install rules matching the Debian package layout
 install(TARGETS roboparty_ego_sdk

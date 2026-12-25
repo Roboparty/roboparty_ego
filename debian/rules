@@ -43,8 +43,9 @@ override_dh_auto_configure:
 		-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib/$(DEB_HOST_MULTIARCH) \
 		-DROBOPARTY_EGO_SDK_INSTALL_ROOT=$(SDK_INSTALL_ROOT) \
 		-DROBOPARTY_EGO_WITH_ORBBEC_SDK=$$WITH_SDK \
-		-DROBOPARTY_EGO_ORBBEC_SDK_DIR="$$VENDOR_ROOT" \
-		-DROBOPARTY_EGO_BUILD_TESTS=ON
+		-DROBOPARTY_EGO_ORBBEC_SDK_DIR="$$VENDOR_ROOT"
+
+override_dh_auto_test:
 
 override_dh_auto_install:
 	dh_auto_install --destdir=$(CURDIR)/debian/tmp

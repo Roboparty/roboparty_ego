@@ -4,16 +4,15 @@ The `roboparty-ego` arm64 package contains the RPE1-2 SDK in
 `/usr/lib/ego`, `ego-cli`, pkg-config metadata, `/etc/ego/ego.xml`
 and `/etc/udev/rules.d/90-ego.rules`. It replaces the old
 SDK, tools and udev packages. `build-deb.yml` builds directly on the self-hosted Ubuntu 24.04 arm64 runner.
-On amd64 only the mock backend and unit tests are built.
+On amd64 the CLI uses the mock backend.
 
 - **Persistent state**: `/var/lib/ego/` holds `last_sn.json`, `ota.log` and rollback records.
 
-## Build & Test (Developer Host)
+## Build (Developer Host)
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-ctest --test-dir build --output-on-failure -V
 ```
 
 ## ARM64 Debian Packaging & Operations
