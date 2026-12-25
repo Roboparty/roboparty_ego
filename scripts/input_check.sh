@@ -57,14 +57,14 @@ for req_entry in \
     'examples/' \
     'shared/99-obsensor-libusb\.rules$' \
     'shared/install_udev_rules\.sh$'; do
-    if ! printf '%s\n' "${TAR_LIST}" | grep -Eq "(^|/)${req_entry}"; then
+    if ! grep -Eq "(^|/)${req_entry}" <<< "${TAR_LIST}"; then
         echo "ERROR: Vendor tarball missing required entry matching '${req_entry}' (REQ-EGO-SW-ENUM-01)" >&2
         exit 1
     fi
 done
 
 # RL-11 / REQ-EGO-SW-UDEV-01: Verify zero-byte diff between udev/90-roboparty-ego.rules and vendor tarball rules.
-VENDOR_UDEV_ENTRY="$(printf '%s\n' "${TAR_LIST}" | grep -E '(^|/)shared/99-obsensor-libusb\.rules$' | head -n 1)"
+VENDOR_UDEV_ENTRY="$(grep -m 1 -E '(^|/)shared/99-obsensor-libusb\.rules$' <<< "${TAR_LIST}")"
 if ! diff -u <(tar -xOf "${TAR_PATH}" "${VENDOR_UDEV_ENTRY}") "${UDEV_RULES}"; then
     echo "ERROR: RL-11 violation: udev/90-roboparty-ego.rules differs from vendor tarball ${VENDOR_UDEV_ENTRY}" >&2
     exit 1

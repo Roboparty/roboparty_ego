@@ -60,7 +60,7 @@ SENTINEL_HASH_BEFORE="$(sha256sum "${STATE_DIR}/last_sn.json" "${STATE_DIR}/ota.
 
 if [ "${MODE}" = "debian-slim" ]; then
     echo "[smoke/debian-slim] Validating udev rule syntax and 3x maintainer-script idempotency without udevd (RL-30)..."
-    UDEV_DEB="$(find "${DEB_DIR}" -maxdepth 1 -name 'roboparty-ego-udev_*_arm64.deb' | head -n 1)"
+    UDEV_DEB="$(find "${DEB_DIR}" -maxdepth 1 -name 'roboparty-ego-udev_*_arm64.deb' | sort | tail -n 1)"
     if [ -z "${UDEV_DEB}" ]; then
         echo "ERROR: Missing roboparty-ego-udev arm64 .deb in ${DEB_DIR}" >&2
         exit 1
@@ -147,7 +147,8 @@ fi
 # 3. Verify systemd environment.d and ld.so.conf.d files exist (RL-12).
 grep -q '^EGO_SDK_ROOT=/opt/roboparty/ego/sdk$' /etc/environment.d/90-roboparty-ego.conf
 grep -q '^/opt/roboparty/ego/sdk/lib$' /etc/ld.so.conf.d/roboparty-ego.conf
-ldconfig -p | grep -q 'libroboparty_ego_sdk.so'
+LDCONFIG_OUT="$(ldconfig -p)"
+grep -Fq 'libroboparty_ego_sdk.so' <<< "${LDCONFIG_OUT}"
 
 # 4. Verify ego-cli version --json works with no hardware attached (REQ-EGO-SW-VER-02/03 / RL-23).
 VER_JSON="$(ego-cli version --json)"

@@ -65,12 +65,12 @@ done
 
 # 3. RL-24: Verify exact installed file placement.
 SDK_FILES="$(dpkg-deb -c "${SDK_DEB}")"
-if ! printf '%s\n' "${SDK_FILES}" | grep -q './opt/roboparty/ego/sdk/lib/libroboparty_ego_sdk.so'; then
+if ! grep -Fq './opt/roboparty/ego/sdk/lib/libroboparty_ego_sdk.so' <<< "${SDK_FILES}"; then
     fail "RL-24 violation: roboparty-ego-sdk missing /opt/roboparty/ego/sdk/lib/libroboparty_ego_sdk.so"
 fi
 
 UDEV_FILES="$(dpkg-deb -c "${UDEV_DEB}")"
-if ! printf '%s\n' "${UDEV_FILES}" | grep -q './lib/udev/rules.d/90-roboparty-ego.rules'; then
+if ! grep -Fq './lib/udev/rules.d/90-roboparty-ego.rules' <<< "${UDEV_FILES}"; then
     fail "RL-11/RL-24 violation: roboparty-ego-udev missing /lib/udev/rules.d/90-roboparty-ego.rules"
 fi
 
@@ -81,7 +81,7 @@ for req_path in \
     './etc/profile.d/roboparty-ego.sh' \
     './etc/environment.d/90-roboparty-ego.conf' \
     './etc/ld.so.conf.d/roboparty-ego.conf'; do
-    if ! printf '%s\n' "${TOOLS_FILES}" | grep -q "${req_path}"; then
+    if ! grep -Fq "${req_path}" <<< "${TOOLS_FILES}"; then
         fail "RL-24 violation: roboparty-ego-tools missing '${req_path}'"
     fi
 done
@@ -99,22 +99,24 @@ CHECKED_ROBOPARTY_ELFS=0
 
 check_no_static_libusb() {
     local bin_path="$1"
-    local base_name
+    local base_name nm_out readelf_out
     base_name="$(basename "${bin_path}")"
     if [ "${base_name}" = "libOrbbecSDK.so.2.9.0" ]; then
         echo "INFO: RL-08/RL-09 V1.0 Decision A exemption applied to locked verbatim vendor binary: ${base_name} (tracked for V1.x source build)"
         return 0
     fi
-    if [ "${base_name}" = "ego-cli" ] || printf '%s\n' "${base_name}" | grep -Eq '^libroboparty_ego_sdk\.so'; then
+    if [ "${base_name}" = "ego-cli" ] || grep -Eq '^libroboparty_ego_sdk\.so' <<< "${base_name}"; then
         CHECKED_ROBOPARTY_ELFS=$((CHECKED_ROBOPARTY_ELFS + 1))
     fi
     if command -v nm >/dev/null 2>&1; then
-        if nm -D --defined-only "${bin_path}" 2>/dev/null | grep -Eq '[[:space:]][TtWw][[:space:]]+libusb_'; then
+        nm_out="$(nm -D --defined-only "${bin_path}" 2>/dev/null || true)"
+        if grep -Eq '[[:space:]][TtWw][[:space:]]+libusb_' <<< "${nm_out}"; then
             fail "RL-09 violation: statically defined libusb_* symbol found in ${bin_path}"
         fi
     fi
     if command -v readelf >/dev/null 2>&1; then
-        if readelf -sW "${bin_path}" 2>/dev/null | grep -E 'FUNC[[:space:]]+GLOBAL[[:space:]]+DEFAULT[[:space:]]+[0-9]+[[:space:]]+libusb_' >/dev/null; then
+        readelf_out="$(readelf -sW "${bin_path}" 2>/dev/null || true)"
+        if grep -Eq 'FUNC[[:space:]]+GLOBAL[[:space:]]+DEFAULT[[:space:]]+[0-9]+[[:space:]]+libusb_' <<< "${readelf_out}"; then
             fail "RL-09 violation: embedded libusb_* function definition in ${bin_path}"
         fi
     fi
