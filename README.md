@@ -26,7 +26,7 @@ roboparty_ego/
 ├── debian/                    # Four-package control/rules/changelog & idempotent maintainer scripts
 ├── scripts/                   # CI/CD gate scripts (lint, input-check, build_deb, linkage, smoke, device, apt)
 ├── vendor/ego-sdk/            # Locked V1.0 vendor tar drop-in & SHA256SUMS (zero cross-repo fetch)
-├── .github/workflows/ci.yml   # 7-stage CI/CD gate (ARM64 Ubuntu 20.04/22.04, debian:12-slim, optional amd64)
+├── .github/workflows/ci.yml   # ARM64 Ubuntu 20.04/22.04/24.04, debian:12-slim, optional amd64
 └── tests/                     # C++ unit tests + Python static/packaging/redline verifier
 ```
 
@@ -43,4 +43,11 @@ python3 tests/verify_packaging.py
 
 - Place the locked V1.0 vendor tarball into `vendor/ego-sdk/` and verify `vendor/ego-sdk/SHA256SUMS`.
 - Run `./scripts/lint_check.sh`, `./scripts/input_check.sh`, and `./scripts/build_deb.sh` on an `arm64` host/container.
-- Install built packages on an `arm64` host via `sudo apt-get install ./roboparty-ego*_arm64.deb` (see `man ego-cli` for CLI usage).
+- Ubuntu 24.04 (RoboOS Noble) is included in build, packaging and install checks only. APT publication targets remain Ubuntu 20.04 and 22.04.
+- The default output is `ci-debs/`. Install the four packages for the current `debian/changelog` version from the repository root:
+
+```bash
+version=$(dpkg-parsechangelog -S Version)
+sudo apt-get install ./ci-debs/roboparty-ego{,-sdk,-tools,-udev}_"${version}"_arm64.deb
+ego-cli version --json
+```

@@ -2,6 +2,10 @@
 build/
 build-*/
 out/
+ci-debs/
+obj-*/
+debian/tmp-vendor/
+debian/debhelper-build-stamp
 *.o
 *.obj
 *.a

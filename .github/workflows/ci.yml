@@ -129,6 +129,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: roboos-noble
+            arch: arm64
+            image: ubuntu:24.04
+            runner: [self-hosted, Linux, ARM64, "24.04"]
+            use_vendor_sdk: "ON"
           - platform: rdk-x5-rk3588-orin-2204
             arch: arm64
             image: ubuntu:22.04
@@ -196,6 +201,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - distro: ubuntu-24.04
+            image: ubuntu:24.04
           - distro: ubuntu-22.04
             image: ubuntu:22.04
           - distro: ubuntu-20.04
@@ -244,6 +251,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - target: ubuntu-24.04-arm64
+            image: ubuntu:24.04
+            distro: ubuntu-24.04
+            mode: ubuntu
           - target: ubuntu-22.04-arm64
             image: ubuntu:22.04
             distro: ubuntu-22.04
@@ -340,7 +351,7 @@ jobs:
       - name: Download built arm64 DEB artifacts (Ubuntu 22.04 & Ubuntu 20.04)
         uses: actions/download-artifact@v4
         with:
-          pattern: roboparty-ego-v${{ needs.lint.outputs.pkg_version }}-arm64-ubuntu-*
+          pattern: roboparty-ego-v${{ needs.lint.outputs.pkg_version }}-arm64-ubuntu-2[02].04
           path: ./downloaded-debs
 
       - name: Install APT signing tools

@@ -14,8 +14,13 @@ include(GNUInstallDirs)
 include(CTest)
 
 # Packaging/version metadata (RL-25: DEB version = upstream SDK version + revision, e.g. 2.9.0-1)
-set(ROBOPARTY_EGO_UPSTREAM_SDK_VERSION "2.9.0" CACHE STRING "Locked V1.0 upstream OrbbecSDK version")
-set(ROBOPARTY_EGO_PACKAGE_REVISION "1" CACHE STRING "Debian package revision")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/debian/changelog")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/debian/changelog" ego_release LIMIT_COUNT 1)
+if(NOT ego_release MATCHES "^roboparty-ego [(]([0-9]+[.][0-9]+[.][0-9]+)-([0-9]+)[)] ")
+    message(FATAL_ERROR "Expected roboparty-ego (x.y.z-revision) in debian/changelog")
+endif()
+set(ROBOPARTY_EGO_UPSTREAM_SDK_VERSION "${CMAKE_MATCH_1}")
+set(ROBOPARTY_EGO_PACKAGE_REVISION "${CMAKE_MATCH_2}")
 set(ROBOPARTY_EGO_SDK_PACKAGE_VERSION "${ROBOPARTY_EGO_UPSTREAM_SDK_VERSION}-${ROBOPARTY_EGO_PACKAGE_REVISION}")
 set(ROBOPARTY_EGO_CLI_VERSION "${PROJECT_VERSION}")
 set(ROBOPARTY_EGO_SDK_INSTALL_ROOT "/opt/roboparty/ego/sdk" CACHE STRING "Target runtime EGO_SDK_ROOT")
@@ -147,6 +152,7 @@ if(ROBOPARTY_EGO_BUILD_TESTS AND BUILD_TESTING)
     if(Python3_Interpreter_FOUND)
         add_test(NAME test_packaging_and_redlines
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_packaging.py"
+                    "${CMAKE_CURRENT_BINARY_DIR}/roboparty-ego.pc"
         )
     endif()
 endif()

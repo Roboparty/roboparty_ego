@@ -198,12 +198,10 @@ def check_debian_control_and_version() -> None:
         deb_ver = cl_m.group(1)
         check(re.match(r"^2\.9\.0-[0-9]+$", deb_ver) is not None,
               f"RL-25 DEB version follows <upstream>-<rev> (got '{deb_ver}')")
-        cmake = read_text("CMakeLists.txt")
-        up_m = re.search(r'ROBOPARTY_EGO_UPSTREAM_SDK_VERSION\s+"([^"]+)"', cmake)
-        rev_m = re.search(r'ROBOPARTY_EGO_PACKAGE_REVISION\s+"([^"]+)"', cmake)
-        cmake_ver = f"{up_m.group(1)}-{rev_m.group(1)}" if (up_m and rev_m) else ""
-        check(deb_ver == cmake_ver,
-              f"debian/changelog version ({deb_ver}) matches CMakeLists.txt ({cmake_ver})")
+        if len(sys.argv) > 1:
+            pc = Path(sys.argv[1]).read_text(encoding="utf-8")
+            check(f"Version: {deb_ver}" in pc.splitlines(),
+                  f"Generated pkg-config version matches debian/changelog ({deb_ver})")
 
 
 def check_debian_install_and_maintscripts() -> None:
@@ -310,6 +308,7 @@ def check_ci_workflow() -> None:
           f"RL-26 CI workflow defines all 7 stages: {sorted(expected_stages)}")
 
     for snippet, label in (
+        ("ubuntu:24.04", "Ubuntu 24.04 matrix"),
         ("ubuntu:22.04", "Ubuntu 22.04 matrix"),
         ("ubuntu:20.04", "Ubuntu 20.04 matrix"),
         ("debian:12-slim", "RL-30 device-less debian:12-slim container"),

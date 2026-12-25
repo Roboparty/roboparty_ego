@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-OUT_DIR="${1:-${REPO_ROOT}/out/deb}"
+OUT_DIR="${1:-${REPO_ROOT}/ci-debs}"
 
 ARCH="$(dpkg --print-architecture)"
 if [ "${ARCH}" != "arm64" ]; then
@@ -23,11 +23,23 @@ mkdir -p "${OUT_DIR}"
 )
 
 PARENT_DIR="$(cd "${REPO_ROOT}/.." && pwd)"
-mv -f "${PARENT_DIR}"/roboparty-ego*_arm64.deb "${OUT_DIR}/"
+VERSION="$(dpkg-parsechangelog -l"${REPO_ROOT}/debian/changelog" -S Version)"
+STAGE="$(mktemp -d "${OUT_DIR}/.ego.XXXXXXXX")"
+trap 'rm -rf -- "${STAGE}"' EXIT
+for pkg in roboparty-ego{,-sdk,-tools,-udev}; do
+    deb="${PARENT_DIR}/${pkg}_${VERSION}_arm64.deb"
+    if [[ "$(dpkg-deb -f "$deb" Package)" != "$pkg" ||
+          "$(dpkg-deb -f "$deb" Version)" != "$VERSION" ||
+          "$(dpkg-deb -f "$deb" Architecture)" != arm64 ]]; then
+        echo "ERROR: Missing or inconsistent package: $deb" >&2
+        exit 1
+    fi
+    mv -- "$deb" "${STAGE}/"
+done
 
 echo "[build_deb] Running lintian (0 error gate, RL-26)..."
 if command -v lintian >/dev/null 2>&1; then
-    lintian --fail-on error "${OUT_DIR}"/roboparty-ego*_arm64.deb
+    lintian --fail-on error "${STAGE}"/*.deb
 else
     if [ "${CI:-}" = "true" ]; then
         echo "ERROR: lintian is required in CI package stage (RL-26)" >&2
@@ -37,6 +49,7 @@ else
 fi
 
 echo "[build_deb] Running linkage & four-package layout verification..."
-"${SCRIPT_DIR}/linkage_check.sh" "${OUT_DIR}"
+"${SCRIPT_DIR}/linkage_check.sh" "${STAGE}"
+mv -- "${STAGE}"/*.deb "${OUT_DIR}/"
 
 echo "PASS: ARM64 Debian packages built and verified in ${OUT_DIR}"
