@@ -332,6 +332,28 @@ jobs:
   # Triggered strictly on tag v<major>.<minor>.<patch>.
   # Runs on RoboParty OrangePi ARM64 self-hosted cluster; publishes self-hosted dual-distro signed APT repo.
   # Uses repository secrets / deploy key ONLY (never personal credentials).
+  noble-release:
+    name: Public Noble debs for Robo_OS routing.yaml
+    needs: [lint, install-smoke, device-test]
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.install-smoke.result == 'success' &&
+      (needs.device-test.result == 'success' || needs.device-test.result == 'skipped')
+    permissions:
+      contents: write
+    runs-on: [self-hosted, Linux, ARM64, "24.04"]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: roboparty-ego-v${{ needs.lint.outputs.pkg_version }}-arm64-ubuntu-24.04
+          path: noble-public-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: softprops/action-gh-release@v2
+        with:
+          fail_on_unmatched_files: true
+          files: |
+            noble-public-${{ github.run_id }}-${{ github.run_attempt }}/roboparty-ego-udev_*_arm64.deb
+            noble-public-${{ github.run_id }}-${{ github.run_attempt }}/roboparty-ego-tools_*_arm64.deb
+
   publish:
     name: "7/7 publish (tag-only signed APT repo)"
     needs: [lint, install-smoke, device-test]
