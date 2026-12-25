@@ -15,7 +15,7 @@ OrbbecSDK wrapper layer.
 .TP
 .B sn
 Read the device serial number and persist it to
-.IR /var/lib/roboparty/ego/last_sn.json .
+.IR /var/lib/ego/last_sn.json .
 Supports
 .B --all
 for enumerating multiple devices by USB topology.
@@ -50,7 +50,7 @@ Select a specific EGO device by USB topology path or UID.
 .TP
 .B --state-dir \fI<dir>\fR
 Override the persistent state directory (default:
-.IR /var/lib/roboparty/ego ).
+.IR /var/lib/ego ).
 .SH EXIT STATUS
 .TP
 .B 0
@@ -72,11 +72,14 @@ Permission denied (check udev rules).
 Version or model mismatch (cross-flash, unauthorized downgrade, SDK mismatch).
 .SH FILES
 .TP
-.I /lib/udev/rules.d/90-roboparty-ego.rules
+.I /etc/ego/ego.xml
+USB device configuration.
+.TP
+.I /etc/udev/rules.d/90-ego.rules
 Vendor-identical udev rules for non-root USB access.
 .TP
-.I /var/lib/roboparty/ego/last_sn.json
+.I /var/lib/ego/last_sn.json
 Most recently read device serial number record.
 .TP
-.I /var/lib/roboparty/ego/ota.log
+.I /var/lib/ego/ota.log
 Rotated OTA upgrade history (last 10 attempts).

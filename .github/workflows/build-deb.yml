@@ -1,0 +1,56 @@
+name: Build RoboParty EGO Deb Package
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: [self-hosted, Linux, ARM64, "24.04"]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config dpkg-dev debhelper fakeroot \
+            libusb-1.0-0-dev libudev-dev lintian
+
+      - name: Check version and package inputs
+        run: |
+          version=$(dpkg-parsechangelog -S Version)
+          if [[ $GITHUB_REF == refs/tags/* && $GITHUB_REF_NAME != "v${version}" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match debian/changelog $version"
+            exit 1
+          fi
+          echo "PKG_VERSION=$version" >> "$GITHUB_ENV"
+          echo "DEB=ci-debs/roboparty-ego_${version}_arm64.deb" >> "$GITHUB_ENV"
+
+      - name: Build and verify arm64 deb
+        run: |
+          ./scripts/build_deb.sh
+          root=$(mktemp -d "$RUNNER_TEMP/ego.XXXXXXXX")
+          trap 'rm -rf "$root"' EXIT
+          dpkg-deb -x "$DEB" "$root"
+          env -u LD_LIBRARY_PATH "$root/usr/bin/ego-cli" version --json | python3 -c '
+          import json, os, sys
+          info = json.load(sys.stdin)
+          if info["cli"] != os.environ["PKG_VERSION"] or info["sdk"] != info["cli"]:
+              sys.exit(f"Version mismatch: {info}")'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roboparty-ego-v${{ env.PKG_VERSION }}-arm64
+          path: ${{ env.DEB }}
+          if-no-files-found: error
+
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/v') && vars.ALLOW_PUBLIC_SDK_REDIST == 'true' && vars.EGO_SW_04_APPROVAL_REF != ''
+        with:
+          files: ${{ env.DEB }}
+          fail_on_unmatched_files: true

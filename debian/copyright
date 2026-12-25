@@ -8,7 +8,7 @@ License: Proprietary-RoboParty-Internal
  All rights reserved for RoboParty internal packaging, host SDK wrapper,
  CLI tools, and CI/CD automation unless otherwise noted per file.
 
-Files: udev/90-roboparty-ego.rules
+Files: etc/udev/rules.d/90-ego.rules
 Copyright: 2024-2026 Orbbec Inc.
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a copy

@@ -1,3 +1,10 @@
+roboparty-ego (2.9.0-3) stable; urgency=medium
+
+  * Use /etc/ego, /var/lib/ego and a private SDK under /usr/lib/ego.
+  * Resolve private libraries without global environment changes.
+
+ -- RoboParty Software BU <sw@roboparty.ai>  Fri, 25 Dec 2026 22:00:00 +0800
+
 roboparty-ego (2.9.0-2) stable; urgency=medium
 
   * Consolidate the SDK, CLI, configuration and udev rules in roboparty-ego.

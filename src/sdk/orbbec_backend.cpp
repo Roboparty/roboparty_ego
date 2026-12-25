@@ -112,7 +112,7 @@ std::string resolveOrbbecConfigPath() {
 #ifdef ROBOPARTY_EGO_ORBBEC_CONFIG_PATH
     const std::string installed_cfg = ROBOPARTY_EGO_ORBBEC_CONFIG_PATH;
 #else
-    const std::string installed_cfg = "/etc/roboparty/ego/orbbec_sdk_usb_only.xml";
+    const std::string installed_cfg = "/etc/ego/ego.xml";
 #endif
     std::error_code ec;
     if (std::filesystem::is_regular_file(installed_cfg, ec)) {
@@ -138,7 +138,7 @@ public:
             const std::filesystem::path ext_dir =
                 std::filesystem::path(ROBOPARTY_EGO_DEFAULT_SDK_ROOT) / "lib" / "extensions";
 #else
-            const std::filesystem::path ext_dir = "/opt/roboparty/ego/sdk/lib/extensions";
+            const std::filesystem::path ext_dir = "/usr/lib/ego/lib/extensions";
 #endif
             std::error_code ext_ec;
             if (std::filesystem::is_directory(ext_dir, ext_ec)) {
@@ -146,7 +146,7 @@ public:
             }
             // Load RoboParty USB-only XML config (EnumerateNetDevice=false) so DeviceManager
             // never stalls ~2s on GVCP network discovery/teardown (RL-28 <=1s version latency),
-            // while leaving vendor /opt/roboparty/ego/sdk/lib/OrbbecSDKConfig.xml verbatim (RL-08).
+            // while leaving the SDK defaults intact.
             const std::string cfg_path = resolveOrbbecConfigPath();
             context_ = cfg_path.empty()
                            ? std::make_unique<ob::Context>()

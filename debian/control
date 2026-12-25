@@ -21,5 +21,5 @@ Depends: ${shlibs:Depends}, ${misc:Depends}, libusb-1.0-0, libudev1, libstdc++6,
 Conflicts: roboparty-ego-sdk, roboparty-ego-tools, roboparty-ego-udev
 Replaces: roboparty-ego-sdk, roboparty-ego-tools, roboparty-ego-udev
 Description: RoboParty EGO data acquisition head SDK and host tools
- Includes the Orbbec runtime, RoboParty SDK, headers, examples, ego-cli,
+ Includes the Orbbec runtime, RoboParty SDK, headers, ego-cli,
  pkg-config metadata, system configuration and USB access rules.

@@ -30,15 +30,12 @@ for dep in libusb-1.0-0 libudev1 libstdc++6 udev; do
 done
 files=$(dpkg-deb -c "$deb")
 for req_path in \
-    './opt/roboparty/ego/sdk/lib/libroboparty_ego_sdk.so' \
-    './opt/roboparty/ego/sdk/lib/libOrbbecSDK.so.2.9.0' \
-    './usr/lib/udev/rules.d/90-roboparty-ego.rules' \
-    './etc/roboparty/ego/orbbec_sdk_usb_only.xml' \
+    './usr/lib/ego/lib/libroboparty_ego_sdk.so' \
+    './usr/lib/ego/lib/libOrbbecSDK.so.2.9.0' \
+    './etc/udev/rules.d/90-ego.rules' \
+    './etc/ego/ego.xml' \
     './usr/bin/ego-cli' \
-    '/pkgconfig/roboparty-ego.pc' \
-    './etc/profile.d/roboparty-ego.sh' \
-    './etc/environment.d/90-roboparty-ego.conf' \
-    './etc/ld.so.conf.d/roboparty-ego.conf'; do
+    '/pkgconfig/roboparty-ego.pc'; do
     if ! grep -Fq "${req_path}" <<< "${files}"; then
         fail "RL-24 violation: roboparty-ego missing '${req_path}'"
     fi

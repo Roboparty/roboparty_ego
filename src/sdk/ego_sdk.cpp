@@ -402,7 +402,7 @@ Result<DeviceDescriptor> EgoSdk::resolveTargetDevice(const std::string& topology
                     return Result<DeviceDescriptor>::failure(
                         dev.access_error != ErrorCode::Ok ? dev.access_error : ErrorCode::PermissionDenied,
                         "Permission denied accessing EGO device at '" + topology_selector +
-                            "'; verify /lib/udev/rules.d/90-roboparty-ego.rules");
+                            "'; verify /etc/udev/rules.d/90-ego.rules");
                 }
                 return Result<DeviceDescriptor>::success(dev);
             }

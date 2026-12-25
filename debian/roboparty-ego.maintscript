@@ -1,0 +1,5 @@
+mv_conffile /etc/roboparty/ego/orbbec_sdk_usb_only.xml /etc/ego/ego.xml 2.9.0-3~
+mv_conffile /etc/udev/rules.d/90-roboparty-ego.rules /etc/udev/rules.d/90-ego.rules 2.9.0-3~
+rm_conffile /etc/environment.d/90-roboparty-ego.conf 2.9.0-3~
+rm_conffile /etc/profile.d/roboparty-ego.sh 2.9.0-3~
+rm_conffile /etc/ld.so.conf.d/roboparty-ego.conf 2.9.0-3~

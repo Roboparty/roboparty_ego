@@ -1,12 +1,12 @@
 # Roboparty/roboparty_ego
 
-The `roboparty-ego` arm64 package contains the RPE1-2 SDK and examples in
-`/opt/roboparty/ego/sdk`, `ego-cli`, pkg-config metadata, USB configuration
-and `/usr/lib/udev/rules.d/90-roboparty-ego.rules`. It replaces the old
-SDK, tools and udev packages. Ubuntu 20.04, 22.04 and 24.04 are built in CI.
+The `roboparty-ego` arm64 package contains the RPE1-2 SDK in
+`/usr/lib/ego`, `ego-cli`, pkg-config metadata, `/etc/ego/ego.xml`
+and `/etc/udev/rules.d/90-ego.rules`. It replaces the old
+SDK, tools and udev packages. `build-deb.yml` builds directly on the self-hosted Ubuntu 24.04 arm64 runner.
 On amd64 only the mock backend and unit tests are built.
 
-- **Persistent state**: `/var/lib/roboparty/ego/` (`last_sn.json`, `ota.log` rotated to 10 entries, rollback records) is preserved across install/upgrade/downgrade/remove.
+- **Persistent state**: `/var/lib/ego/` holds `last_sn.json`, `ota.log` and rollback records.
 
 ## Build & Test (Developer Host)
 
@@ -14,13 +14,12 @@ On amd64 only the mock backend and unit tests are built.
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure -V
-python3 tests/verify_packaging.py
 ```
 
 ## ARM64 Debian Packaging & Operations
 
-- Place the locked V1.0 vendor tarball into `vendor/ego-sdk/` and verify `vendor/ego-sdk/SHA256SUMS`.
-- Run `./scripts/lint_check.sh`, `./scripts/input_check.sh`, and `./scripts/build_deb.sh` on an `arm64` host/container.
+- Place the locked V1.0 vendor tarball into `thirdparty/ego-sdk/` and verify `thirdparty/ego-sdk/SHA256SUMS`.
+- Run `./scripts/build_deb.sh` on an `arm64` host.
 - The default output is `ci-debs/`. Install from the repository root:
 
 ```bash

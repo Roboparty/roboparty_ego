@@ -1,16 +1,7 @@
-# DOC-EGO-SR Section 6.1 (L206) & RL-24 mandate installing the locked vendor SDK
-# and RoboParty SDK wrapper under /opt/roboparty/ego/sdk preserving original layout.
-roboparty-ego: dir-or-file-in-opt opt/roboparty*
-
-# RL-08 mandates shipping the locked V1.0 OrbbecSDK v2.9.0 arm64 vendor binaries/libraries
-# verbatim from Roboparty/rp1_deploy_wbc without repacking, stripping, or relinking upstream artifacts.
-roboparty-ego: custom-library-search-path RUNPATH * [opt/roboparty/ego/sdk/lib/extensions/*]
-roboparty-ego: embedded-library * opt/roboparty/ego/sdk/lib/libOrbbecSDK.so.2.9.0
-roboparty-ego: embedded-library * opt/roboparty/ego/sdk/bin/ob_timestamp_tracker
-roboparty-ego: unstripped-binary-or-object opt/roboparty/ego/sdk/bin/ob_*
-roboparty-ego: unstripped-binary-or-object opt/roboparty/ego/sdk/lib/libOrbbecSDK.so.2.9.0
-roboparty-ego: unstripped-binary-or-object opt/roboparty/ego/sdk/lib/extensions/*
-
-# REQ-EGO-SW-ENUM-02 & RL-12 require /opt/roboparty/ego/sdk/lib to resolve in both
-# login shells and non-interactive systemd services via /etc/ld.so.conf.d/roboparty-ego.conf.
-roboparty-ego: package-modifies-ld.so-search-path etc/ld.so.conf.d/roboparty-ego.conf
+# Prebuilt SDK libraries and utilities are shipped unmodified.
+roboparty-ego: custom-library-search-path RUNPATH * [usr/lib/ego/lib/extensions/*]
+roboparty-ego: embedded-library * usr/lib/ego/lib/libOrbbecSDK.so.2.9.0
+roboparty-ego: embedded-library * usr/lib/ego/bin/ob_timestamp_tracker
+roboparty-ego: unstripped-binary-or-object usr/lib/ego/bin/ob_*
+roboparty-ego: unstripped-binary-or-object usr/lib/ego/lib/libOrbbecSDK.so.2.9.0
+roboparty-ego: unstripped-binary-or-object usr/lib/ego/lib/extensions/*

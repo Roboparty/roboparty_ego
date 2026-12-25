@@ -26,7 +26,7 @@ struct OtaRequest {
     std::string expected_model;        // Optional explicit target model override
     bool allow_downgrade = false;      // REQ-EGO-SW-OTA-04 (default false)
     bool dry_run = false;              // RL-30: full validation/enumeration/lock check without flashing
-    std::string state_dir = "/var/lib/roboparty/ego";
+    std::string state_dir = "/var/lib/ego";
 };
 
 struct OtaStageEvent {

@@ -160,7 +160,7 @@ std::string defaultStateDir() {
     if (!env_dir.empty()) {
         return env_dir;
     }
-    return "/var/lib/roboparty/ego";
+    return "/var/lib/ego";
 }
 
 bool persistLastSn(const std::string& state_dir, const std::string& json_payload) {
@@ -211,7 +211,7 @@ void printUsage() {
               << "  --json                 Output machine-readable JSON\n"
               << "  --quiet                Suppress non-essential output\n"
               << "  --device <topology>    Select device by USB topology path / UID\n"
-              << "  --state-dir <dir>      Override state directory (default: /var/lib/roboparty/ego)\n"
+              << "  --state-dir <dir>      Override state directory (default: /var/lib/ego)\n"
               << "Subcommand options:\n"
               << "  sn  [--all]            Read device SN(s) and write last_sn.json\n"
               << "  version                Output SDK, CLI, and firmware version triplet\n"
@@ -497,11 +497,11 @@ int cmdDiag(EgoSdk& sdk, const std::vector<std::string>& args) {
 #ifdef ROBOPARTY_EGO_DEFAULT_SDK_ROOT
         sdk_root = ROBOPARTY_EGO_DEFAULT_SDK_ROOT;
 #else
-        sdk_root = "/opt/roboparty/ego/sdk";
+        sdk_root = "/usr/lib/ego";
 #endif
     }
 
-    const std::string udev_path = "/lib/udev/rules.d/90-roboparty-ego.rules";
+    const std::string udev_path = "/etc/udev/rules.d/90-ego.rules";
     std::error_code ec;
     const bool udev_present = std::filesystem::exists(udev_path, ec);
 

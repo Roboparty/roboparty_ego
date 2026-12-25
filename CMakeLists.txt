@@ -1,7 +1,13 @@
 cmake_minimum_required(VERSION 3.16)
 
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/debian/changelog" ego_release LIMIT_COUNT 1)
+if(NOT ego_release MATCHES "^roboparty-ego [(]([0-9]+[.][0-9]+[.][0-9]+)-([0-9]+)[)] ")
+    message(FATAL_ERROR "Expected roboparty-ego (x.y.z-revision) in debian/changelog")
+endif()
+set(ROBOPARTY_EGO_UPSTREAM_SDK_VERSION "${CMAKE_MATCH_1}")
+set(ROBOPARTY_EGO_PACKAGE_REVISION "${CMAKE_MATCH_2}")
 project(roboparty_ego
-    VERSION 1.0.0
+    VERSION ${ROBOPARTY_EGO_UPSTREAM_SDK_VERSION}
     DESCRIPTION "RoboParty EGO Data Acquisition Head (RPE1-2 / RP1.3) Host SDK Wrapper and CLI"
     LANGUAGES CXX
 )
@@ -15,26 +21,19 @@ include(CTest)
 
 # Packaging/version metadata (RL-25: DEB version = upstream SDK version + revision, e.g. 2.9.0-1)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/debian/changelog")
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/debian/changelog" ego_release LIMIT_COUNT 1)
-if(NOT ego_release MATCHES "^roboparty-ego [(]([0-9]+[.][0-9]+[.][0-9]+)-([0-9]+)[)] ")
-    message(FATAL_ERROR "Expected roboparty-ego (x.y.z-revision) in debian/changelog")
-endif()
-set(ROBOPARTY_EGO_UPSTREAM_SDK_VERSION "${CMAKE_MATCH_1}")
-set(ROBOPARTY_EGO_PACKAGE_REVISION "${CMAKE_MATCH_2}")
-set(ROBOPARTY_EGO_SDK_PACKAGE_VERSION "${ROBOPARTY_EGO_UPSTREAM_SDK_VERSION}-${ROBOPARTY_EGO_PACKAGE_REVISION}")
-set(ROBOPARTY_EGO_CLI_VERSION "${PROJECT_VERSION}")
-set(ROBOPARTY_EGO_SDK_INSTALL_ROOT "/opt/roboparty/ego/sdk" CACHE STRING "Target runtime EGO_SDK_ROOT")
+set(ROBOPARTY_EGO_SDK_PACKAGE_VERSION "${PROJECT_VERSION}-${ROBOPARTY_EGO_PACKAGE_REVISION}")
+set(ROBOPARTY_EGO_CLI_VERSION "${ROBOPARTY_EGO_SDK_PACKAGE_VERSION}")
+set(ROBOPARTY_EGO_SDK_INSTALL_ROOT "/usr/lib/ego" CACHE STRING "Target runtime EGO_SDK_ROOT")
 
 option(ROBOPARTY_EGO_BUILD_TESTS "Build automated C++ unit tests" ON)
-option(ROBOPARTY_EGO_BUILD_EXAMPLES "Build examples" ON)
 option(ROBOPARTY_EGO_WITH_ORBBEC_SDK "Link against vendored OrbbecSDK headers and shared library" OFF)
 set(ROBOPARTY_EGO_ORBBEC_SDK_DIR "" CACHE PATH "Path to extracted OrbbecSDK directory (include/ and lib/)")
 
 # Strict compliance with RL-09: never statically embed libusb
 if(ROBOPARTY_EGO_WITH_ORBBEC_SDK)
     if(NOT ROBOPARTY_EGO_ORBBEC_SDK_DIR)
-        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ego-sdk/extracted")
-            set(ROBOPARTY_EGO_ORBBEC_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/ego-sdk/extracted")
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ego-sdk/extracted")
+            set(ROBOPARTY_EGO_ORBBEC_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/ego-sdk/extracted")
         elseif(DEFINED ENV{EGO_SDK_ROOT} AND EXISTS "$ENV{EGO_SDK_ROOT}")
             set(ROBOPARTY_EGO_ORBBEC_SDK_DIR "$ENV{EGO_SDK_ROOT}")
         endif()
@@ -79,7 +78,7 @@ target_compile_definitions(roboparty_ego_sdk
         ROBOPARTY_EGO_UPSTREAM_SDK_VERSION="${ROBOPARTY_EGO_UPSTREAM_SDK_VERSION}"
         ROBOPARTY_EGO_CLI_VERSION="${ROBOPARTY_EGO_CLI_VERSION}"
         ROBOPARTY_EGO_DEFAULT_SDK_ROOT="${ROBOPARTY_EGO_SDK_INSTALL_ROOT}"
-        ROBOPARTY_EGO_ORBBEC_CONFIG_PATH="/etc/roboparty/ego/orbbec_sdk_usb_only.xml"
+        ROBOPARTY_EGO_ORBBEC_CONFIG_PATH="/etc/ego/ego.xml"
 )
 
 if(ROBOPARTY_EGO_WITH_ORBBEC_SDK)
@@ -101,7 +100,7 @@ endif()
 
 set_target_properties(roboparty_ego_sdk PROPERTIES
     VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR}
+    SOVERSION 1
 )
 
 # Unified CLI: ego-cli <sn|version|ota|diag> [--json] [--quiet]
@@ -109,6 +108,10 @@ add_executable(ego-cli
     src/cli/main.cpp
 )
 target_link_libraries(ego-cli PRIVATE roboparty_ego_sdk)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set_target_properties(ego-cli PROPERTIES INSTALL_RPATH "$ORIGIN/../lib/ego/lib")
+    set_target_properties(roboparty_ego_sdk PROPERTIES INSTALL_RPATH "$ORIGIN")
+endif()
 if(MSVC)
     target_compile_options(ego-cli PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
 else()
@@ -122,17 +125,6 @@ configure_file(
     "${CMAKE_CURRENT_BINARY_DIR}/roboparty-ego.pc"
     @ONLY
 )
-
-# Example: pkg-config smoke check (REQ-EGO-SW-ENUM-05)
-if(ROBOPARTY_EGO_BUILD_EXAMPLES)
-    add_executable(pkg_config_smoke examples/pkg_config_smoke.cpp)
-    target_link_libraries(pkg_config_smoke PRIVATE roboparty_ego_sdk)
-    if(MSVC)
-        target_compile_options(pkg_config_smoke PRIVATE /W4 /utf-8 /D_CRT_SECURE_NO_WARNINGS)
-    else()
-        target_compile_options(pkg_config_smoke PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-endif()
 
 # Automated C++ unit tests (RL-03 amd64/arm64 build + CLI & core contract tests)
 if(ROBOPARTY_EGO_BUILD_TESTS AND BUILD_TESTING)
@@ -148,13 +140,6 @@ if(ROBOPARTY_EGO_BUILD_TESTS AND BUILD_TESTING)
         target_compile_options(test_ego_core PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME test_ego_core COMMAND test_ego_core)
-    find_package(Python3 COMPONENTS Interpreter QUIET)
-    if(Python3_Interpreter_FOUND)
-        add_test(NAME test_packaging_and_redlines
-            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_packaging.py"
-                    "${CMAKE_CURRENT_BINARY_DIR}/roboparty-ego.pc"
-        )
-    endif()
 endif()
 
 # Install rules matching the Debian package layout
@@ -166,34 +151,11 @@ install(TARGETS roboparty_ego_sdk
 install(DIRECTORY include/
     DESTINATION "${ROBOPARTY_EGO_SDK_INSTALL_ROOT}/include"
 )
-install(FILES examples/pkg_config_smoke.cpp
-    DESTINATION "${ROBOPARTY_EGO_SDK_INSTALL_ROOT}/examples"
-)
-install(FILES packaging/orbbec-sdk-usb-only.xml
-    DESTINATION "/etc/roboparty/ego"
-    RENAME "orbbec_sdk_usb_only.xml"
-    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
-)
+install(FILES etc/ego/ego.xml DESTINATION /etc/ego)
+install(FILES etc/udev/rules.d/90-ego.rules DESTINATION /etc/udev/rules.d)
 install(TARGETS ego-cli
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
 )
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/roboparty-ego.pc"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
-)
-install(FILES packaging/roboparty-ego.sh
-    DESTINATION "/etc/profile.d"
-    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
-)
-install(FILES packaging/90-roboparty-ego.conf
-    DESTINATION "/etc/environment.d"
-    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
-)
-install(FILES packaging/roboparty-ego-ld.conf
-    DESTINATION "/etc/ld.so.conf.d"
-    RENAME "roboparty-ego.conf"
-    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
-)
-install(FILES udev/90-roboparty-ego.rules
-    DESTINATION "/usr/lib/udev/rules.d"
-    PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
 )

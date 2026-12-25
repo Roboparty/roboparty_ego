@@ -1,63 +1,35 @@
-# Build artifacts
-build/
-build-*/
-out/
-ci-debs/
-obj-*/
-debian/tmp-vendor/
-debian/debhelper-build-stamp
-*.o
-*.obj
-*.a
-*.so
-*.so.*
-*.dll
-*.lib
-*.exe
-*.pdb
+# Editors and local settings
+.vscode/
+.idea/
+.embedded-flow/
+.zcode/
+*.swp
+.DS_Store
+
+# CMake and SDK extraction
+/build/
+/build-*/
+/install/
+/log/
+/out/
+/obj-*/
+/thirdparty/ego-sdk/extracted/
+
+# Debian packaging
+/ci-debs/
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/*.substvars
+/debian/*.debhelper.log
+/debian/tmp*/
+/debian/roboparty-ego*/
 *.deb
 *.ddeb
 *.buildinfo
 *.changes
 *.dsc
-debian/.debhelper/
-debian/files
-debian/*.substvars
-debian/*.debhelper.log
-debian/tmp/
-debian/roboparty-ego*/
 
-# Local workflow & editor files (must never pollute GitHub repo)
-.embedded-flow/
-.zcode/
-.vscode/
-.idea/
-*.swp
-*.swo
-.DS_Store
-
-# Vendor tarballs are tracked via explicit policy/LFS once SUP-01/SUP-02 are signed off
-# (keep vendor/ego-sdk/README.md and vendor/ego-sdk/SHA256SUMS tracked)
-vendor/ego-sdk/extracted/
-
-# Local CI/packaging/APT staging & GPG key generation outputs (never commit private keys)
-downloaded-debs/
-apt-public/
-apt-internal/
+# Local signing keys
 roboparty-apt-keys/
 PRIVATE_DO_NOT_COMMIT.asc
-
-# Disallowed documentation directories and process/test/draft markdown notes
-doc/
-docs/
-*_PLAN.md
-*_REPORT.md
-*_SETUP.md
-*_GUIDE.md
-*_NOTES.md
-*_CHECKLIST.md
-*_SUMMARY.md
-*_HANDOFF.md
-TEST_*.md
-TODO*.md
-CHANGELOG*.md

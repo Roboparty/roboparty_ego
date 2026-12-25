@@ -1,8 +1,5 @@
-opt/roboparty/ego/sdk
-etc/roboparty/ego/orbbec_sdk_usb_only.xml
+usr/lib/ego
+etc/ego/ego.xml
 usr/bin/ego-cli
 usr/lib/*/pkgconfig/roboparty-ego.pc
-etc/profile.d/roboparty-ego.sh
-etc/environment.d/90-roboparty-ego.conf
-etc/ld.so.conf.d/roboparty-ego.conf
-usr/lib/udev/rules.d/90-roboparty-ego.rules
+etc/udev/rules.d/90-ego.rules

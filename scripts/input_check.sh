@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Stage 2 CI gate: input-check (T04 / REQ-EGO-SW-ENUM-01 / REQ-EGO-SW-UDEV-01 / RL-08 / RL-11).
 # Verifies locked V1.0 vendor SDK tarball exists locally, matches SHA256SUMS, preserves
-# original vendor structure (include/lib/bin/examples/shared + OrbbecSDKConfig.xml/.cmake),
-# and matches udev/90-roboparty-ego.rules byte-for-byte.
+# vendor structure (include/lib/bin/shared + OrbbecSDKConfig.xml/.cmake),
+# and matches the installed USB rules byte-for-byte.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-VENDOR_DIR="${REPO_ROOT}/vendor/ego-sdk"
+VENDOR_DIR="${REPO_ROOT}/thirdparty/ego-sdk"
 SUMS_FILE="${VENDOR_DIR}/SHA256SUMS"
 EXPECTED_TAR="OrbbecSDK_v2.9.0_202608070730_75392ad_linux_arm64.tar.gz"
-UDEV_RULES="${REPO_ROOT}/udev/90-roboparty-ego.rules"
+UDEV_RULES="${REPO_ROOT}/etc/udev/rules.d/90-ego.rules"
 
 if [ ! -f "${SUMS_FILE}" ]; then
     echo "ERROR: Missing ${SUMS_FILE} (RL-08 / T04)" >&2
@@ -54,7 +54,6 @@ for req_entry in \
     'lib/libOrbbecSDK\.so' \
     'lib/extensions/' \
     'bin/' \
-    'examples/' \
     'shared/99-obsensor-libusb\.rules$' \
     'shared/install_udev_rules\.sh$'; do
     if ! grep -Eq "(^|/)${req_entry}" <<< "${TAR_LIST}"; then
@@ -63,10 +62,10 @@ for req_entry in \
     fi
 done
 
-# RL-11 / REQ-EGO-SW-UDEV-01: Verify zero-byte diff between udev/90-roboparty-ego.rules and vendor tarball rules.
+# Compare the packaged rules with the vendor original.
 VENDOR_UDEV_ENTRY="$(grep -m 1 -E '(^|/)shared/99-obsensor-libusb\.rules$' <<< "${TAR_LIST}")"
 if ! diff -u <(tar -xOf "${TAR_PATH}" "${VENDOR_UDEV_ENTRY}") "${UDEV_RULES}"; then
-    echo "ERROR: RL-11 violation: udev/90-roboparty-ego.rules differs from vendor tarball ${VENDOR_UDEV_ENTRY}" >&2
+    echo "ERROR: ${UDEV_RULES} differs from vendor tarball ${VENDOR_UDEV_ENTRY}" >&2
     exit 1
 fi
 
