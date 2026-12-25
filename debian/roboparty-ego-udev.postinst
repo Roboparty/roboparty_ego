@@ -1,0 +1,29 @@
+#!/bin/sh
+# Idempotent postinst for roboparty-ego-udev (RL-11 / RL-12 / RL-30).
+# Safe in device-less containers where udevd is not running.
+set -eu
+
+case "${1:-}" in
+    configure)
+        if command -v udevadm >/dev/null 2>&1; then
+            if [ -S /run/udev/control ] || [ -d /run/udev ]; then
+                udevadm control --reload-rules >/dev/null 2>&1 || true
+                # Real EGO (2bc5:1201) & recovery (1b20:0300/0301) already attached require --action=add
+                # so MODE/GROUP/SYMLINK apply immediately without replug.
+                udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=2bc5 >/dev/null 2>&1 || true
+                udevadm trigger --action=add --subsystem-match=usb --attr-match=idVendor=1b20 >/dev/null 2>&1 || true
+                udevadm trigger --subsystem-match=usb >/dev/null 2>&1 || true
+                udevadm settle --timeout=5 >/dev/null 2>&1 || true
+            fi
+        fi
+        ;;
+    abort-upgrade|abort-remove|abort-deconfigure)
+        ;;
+    *)
+        echo "postinst called with unknown argument '${1:-}'" >&2
+        exit 1
+        ;;
+esac
+
+#DEBHELPER#
+exit 0

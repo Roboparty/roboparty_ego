@@ -1,0 +1,24 @@
+#!/bin/sh
+# Idempotent postrm for roboparty-ego-tools (RL-19 / RL-30).
+# Preserves /var/lib/roboparty/ego across upgrade, downgrade, remove, and purge.
+set -eu
+
+case "${1:-}" in
+    remove|purge)
+        if command -v ldconfig >/dev/null 2>&1; then
+            ldconfig >/dev/null 2>&1 || true
+        fi
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload >/dev/null 2>&1 || true
+        fi
+        ;;
+    upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+        ;;
+    *)
+        echo "postrm called with unknown argument '${1:-}'" >&2
+        exit 1
+        ;;
+esac
+
+#DEBHELPER#
+exit 0

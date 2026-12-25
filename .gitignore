@@ -1,0 +1,37 @@
+# Build artifacts
+build/
+build-*/
+out/
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dll
+*.lib
+*.exe
+*.pdb
+*.deb
+*.ddeb
+*.buildinfo
+*.changes
+*.dsc
+debian/.debhelper/
+debian/files
+debian/*.substvars
+debian/*.debhelper.log
+debian/tmp/
+debian/roboparty-ego*/
+
+# Local workflow & editor files (must never pollute GitHub repo)
+.embedded-flow/
+.zcode/
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+
+# Vendor tarballs are tracked via explicit policy/LFS once SUP-01/SUP-02 are signed off
+# (keep vendor/ego-sdk/README.md and vendor/ego-sdk/SHA256SUMS tracked)
+vendor/ego-sdk/extracted/

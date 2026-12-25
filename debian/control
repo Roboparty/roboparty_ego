@@ -1,0 +1,62 @@
+Source: roboparty-ego
+Section: libs
+Priority: optional
+Maintainer: RoboParty Software BU <sw@roboparty.ai>
+Build-Depends:
+ debhelper-compat (= 12),
+ cmake (>= 3.16),
+ ninja-build,
+ g++,
+ pkg-config,
+ libusb-1.0-0-dev,
+ libudev-dev
+Standards-Version: 4.5.0
+Rules-Requires-Root: no
+Vcs-Git: https://github.com/Roboparty/roboparty_ego.git
+Vcs-Browser: https://github.com/Roboparty/roboparty_ego
+
+Package: roboparty-ego-sdk
+Architecture: arm64
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ libusb-1.0-0,
+ libudev1,
+ libstdc++6
+Description: RoboParty RP1.3 EGO host SDK libraries, headers, examples, and config
+ Host-side OrbbecSDK wrapper and locked V1.0 vendor SDK files for the
+ RoboParty RP1.3 EGO Data Acquisition Head (RPE1-2), installed under
+ /opt/roboparty/ego/sdk. Dynamically links system libusb-1.0-0.
+
+Package: roboparty-ego-udev
+Architecture: arm64
+Depends:
+ ${misc:Depends},
+ udev
+Description: RoboParty RP1.3 EGO udev device permission rules
+ Installs vendor-identical Orbbec/EGO udev rules to
+ /lib/udev/rules.d/90-roboparty-ego.rules so non-root users can enumerate
+ and stream from EGO devices without sudo.
+
+Package: roboparty-ego-tools
+Architecture: arm64
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ roboparty-ego-sdk (= ${binary:Version})
+Description: RoboParty RP1.3 EGO CLI, environment setup, and pkg-config files
+ Provides /usr/bin/ego-cli (sn/version/ota/diag), login-shell and systemd
+ environment configuration (/etc/profile.d/roboparty-ego.sh,
+ /etc/environment.d/90-roboparty-ego.conf, /etc/ld.so.conf.d/roboparty-ego.conf),
+ and roboparty-ego.pc for C++ capture integration.
+
+Package: roboparty-ego
+Architecture: arm64
+Depends:
+ ${misc:Depends},
+ roboparty-ego-sdk (= ${binary:Version}),
+ roboparty-ego-udev (= ${binary:Version}),
+ roboparty-ego-tools (= ${binary:Version})
+Description: RoboParty RP1.3 EGO host software metapackage
+ Metapackage installing roboparty-ego-sdk, roboparty-ego-udev, and
+ roboparty-ego-tools at locked identical versions in a single apt command.

@@ -1,0 +1,5 @@
+usr/bin/ego-cli
+usr/lib/*/pkgconfig/roboparty-ego.pc
+etc/profile.d/roboparty-ego.sh
+etc/environment.d/90-roboparty-ego.conf
+etc/ld.so.conf.d/roboparty-ego.conf

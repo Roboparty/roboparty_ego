@@ -1,0 +1,277 @@
+name: EGO Host Software CI/CD (7-Stage Gate)
+
+on:
+  pull_request:
+    branches: [main, develop]
+  push:
+    branches: [main, develop]
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: roboparty-ego-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Stage 1: lint (DOC-EGO-SR 6.3 L227 / RL-14 / RL-25 / RL-30)
+  lint:
+    name: "1/7 lint (shellcheck + control/manifest + hygiene)"
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install lint dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends shellcheck python3
+
+      - name: Run lint and static redline checks (0 error gate)
+        env:
+          CI: "true"
+        run: ./scripts/lint_check.sh
+
+  # Stage 2: input-check (DOC-EGO-SR 6.3 L228 / T04 / RL-08)
+  input-check:
+    name: "2/7 input-check (vendor tar SHA256 lock)"
+    runs-on: ubuntu-22.04
+    needs: [lint]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify locked V1.0 vendor SDK tarball SHA256 and layout
+        run: ./scripts/input_check.sh
+
+  # Stage 3: build (DOC-EGO-SR 6.3 L229, L235-240 / RL-03)
+  # Matrix:
+  #   - amd64 ubuntu:22.04: compile + CLI/SDK unit tests ONLY (no DEB publishing, RL-03)
+  #   - arm64 ubuntu:22.04 (RDK X5 / Jetson Orin NX / RK3588)
+  #   - arm64 ubuntu:20.04 (Jetson Orin NX)
+  build:
+    name: "3/7 build (${{ matrix.platform }} / ${{ matrix.arch }} / ${{ matrix.image }})"
+    needs: [input-check]
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: dev-x86_64
+            arch: amd64
+            image: ubuntu:22.04
+            runner: ubuntu-22.04
+            use_vendor_sdk: "OFF"
+          - platform: rdk-x5-rk3588-orin-2204
+            arch: arm64
+            image: ubuntu:22.04
+            runner: [self-hosted, linux, arm64]
+            use_vendor_sdk: "ON"
+          - platform: jetson-orin-nx-2004
+            arch: arm64
+            image: ubuntu:20.04
+            runner: [self-hosted, linux, arm64]
+            use_vendor_sdk: "ON"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build toolchain
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libusb-1.0-0-dev libudev-dev python3 ca-certificates
+
+      - name: Stage vendored OrbbecSDK (arm64 only, zero cross-repo fetch)
+        if: matrix.use_vendor_sdk == 'ON'
+        run: |
+          rm -rf vendor/ego-sdk/extracted
+          mkdir -p vendor/ego-sdk/extracted
+          tar -xzf vendor/ego-sdk/OrbbecSDK_v2.9.0_202608070730_75392ad_linux_arm64.tar.gz \
+            -C vendor/ego-sdk/extracted
+          VENDOR_ROOT="$(find vendor/ego-sdk/extracted -maxdepth 2 -type d -name include -printf '%h\n' | head -n 1)"
+          if [ -z "${VENDOR_ROOT}" ]; then
+            echo "ERROR: Extracted vendor tar missing include/ directory" >&2
+            exit 1
+          fi
+          echo "ROBOPARTY_VENDOR_ROOT=${VENDOR_ROOT}" >> "${GITHUB_ENV}"
+
+      - name: Configure, build, and run CTest unit tests
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DROBOPARTY_EGO_WITH_ORBBEC_SDK=${{ matrix.use_vendor_sdk }} \
+            -DROBOPARTY_EGO_ORBBEC_SDK_DIR="${ROBOPARTY_VENDOR_ROOT:-}" \
+            -DROBOPARTY_EGO_BUILD_TESTS=ON \
+            -DROBOPARTY_EGO_BUILD_EXAMPLES=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure -V
+          ./build/ego-cli version --json
+
+  # Stage 4: package (DOC-EGO-SR 6.3 L230 / RL-03 / RL-09 / RL-24 / RL-26)
+  # Strictly arm64 ONLY; amd64 packaging is forbidden by RL-03.
+  package:
+    name: "4/7 package (arm64 ${{ matrix.distro }} dpkg-buildpackage + lintian)"
+    needs: [build]
+    runs-on: [self-hosted, linux, arm64]
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: ubuntu-22.04
+            image: ubuntu:22.04
+          - distro: ubuntu-20.04
+            image: ubuntu:20.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Debian packaging dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential debhelper dpkg-dev fakeroot lintian \
+            cmake ninja-build pkg-config libusb-1.0-0-dev libudev-dev binutils
+
+      - name: Build four arm64 DEB packages and run lintian + linkage gate
+        env:
+          CI: "true"
+        run: ./scripts/build_deb.sh out/deb-${{ matrix.distro }}
+
+      - name: Upload arm64 DEB artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: deb-arm64-${{ matrix.distro }}
+          path: out/deb-${{ matrix.distro }}/*.deb
+          if-no-files-found: error
+
+  # Stage 5: install-smoke (DOC-EGO-SR 6.3 L231, L237-241 / RL-12 / RL-19 / RL-30 / T01 / T10)
+  # Covers Ubuntu 22.04 arm64, Ubuntu 20.04 arm64, and device-less debian:12-slim arm64 container.
+  install-smoke:
+    name: "5/7 install-smoke (${{ matrix.target }})"
+    needs: [package]
+    runs-on: [self-hosted, linux, arm64]
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ubuntu-22.04-arm64
+            image: ubuntu:22.04
+            artifact: deb-arm64-ubuntu-22.04
+            mode: ubuntu
+          - target: ubuntu-20.04-arm64
+            image: ubuntu:20.04
+            artifact: deb-arm64-ubuntu-20.04
+            mode: ubuntu
+          - target: debian-12-slim-deviceless-arm64
+            image: debian:12-slim
+            artifact: deb-arm64-ubuntu-22.04
+            mode: debian-slim
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built arm64 DEB artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ./downloaded-debs
+
+      - name: Install runtime prerequisites (Ubuntu matrix)
+        if: matrix.mode == 'ubuntu'
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ pkg-config udev libusb-1.0-0 libudev1
+
+      - name: Run clean-container install-smoke and 3x idempotency verification
+        run: ./scripts/idempotency_smoke.sh --mode "${{ matrix.mode }}" --deb-dir ./downloaded-debs
+
+  # Stage 6: device-test (DOC-EGO-SR 6.3 L232, L237-238 / RL-11 / RL-28 / RL-30)
+  # Note: Primary board label (RDK X5 vs Orin NX) will be finalized once EGO-SW-01 is locked.
+  device-test:
+    name: "6/7 device-test (ARM64 self-hosted hardware runner + OTA dry-run)"
+    needs: [install-smoke]
+    runs-on: [self-hosted, linux, arm64, ego-hw]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built arm64 DEB artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: deb-arm64-ubuntu-22.04
+          path: ./downloaded-debs
+
+      - name: Install DEB packages on hardware runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --reinstall ./downloaded-debs/roboparty-ego*_arm64.deb
+
+      - name: Execute non-root enumeration, SN/version latency, diag, and safe OTA dry-run
+        env:
+          OTA_DRYRUN_IMAGE: ${{ vars.EGO_OTA_DRYRUN_IMAGE }}
+          REQUIRE_NON_ROOT: "1"
+        run: ./scripts/device_test.sh
+
+  # Stage 7: publish (DOC-EGO-SR 6.3 L233, 6.4 L245-249 / RL-03 / RL-14 / RL-15 / RL-25 / RL-26 / RL-29)
+  # Triggered strictly on tag v<major>.<minor>.<patch>.
+  # Uses repository secrets / deploy key ONLY (never personal credentials).
+  publish:
+    name: "7/7 publish (tag-only signed APT repo)"
+    needs: [device-test]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built arm64 DEB artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: deb-arm64-ubuntu-22.04
+          path: ./downloaded-debs
+
+      - name: Install APT signing tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev gnupg python3 rsync
+
+      - name: Import RoboParty APT signing key from repository secret
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.ROBOPARTY_APT_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "${APT_GPG_PRIVATE_KEY}" ]; then
+            echo "ERROR: Missing ROBOPARTY_APT_GPG_PRIVATE_KEY secret (SUP-09 / RL-14 / RL-29)" >&2
+            exit 1
+          fi
+          printf '%s\n' "${APT_GPG_PRIVATE_KEY}" | gpg --batch --import
+
+      - name: Build, sign, and verify APT repository (EGO-SW-04 safe default)
+        env:
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          ROBOPARTY_APT_GPG_KEY_ID: ${{ secrets.ROBOPARTY_APT_GPG_KEY_ID }}
+          ALLOW_PUBLIC_SDK_REDIST: ${{ vars.ALLOW_PUBLIC_SDK_REDIST || 'false' }}
+          EGO_SW_04_APPROVAL_REF: ${{ vars.EGO_SW_04_APPROVAL_REF || '' }}
+          APT_SUITE: ${{ vars.APT_PUBLISH_SUITE || 'testing' }}
+        run: |
+          ./scripts/publish_apt.sh \
+            --deb-dir ./downloaded-debs \
+            --public-repo-dir ./apt-public \
+            --internal-repo-dir ./apt-internal \
+            --suite "${APT_SUITE}" \
+            --tag "${GITHUB_REF_NAME}" \
+            --gpg-key-id "${ROBOPARTY_APT_GPG_KEY_ID}"

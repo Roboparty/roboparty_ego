@@ -1,0 +1,3 @@
+# REQ-EGO-SW-ENUM-02 & RL-12 require /opt/roboparty/ego/sdk/lib to resolve in both
+# login shells and non-interactive systemd services via /etc/ld.so.conf.d/roboparty-ego.conf.
+roboparty-ego-tools: package-modifies-ld.so-search-path etc/ld.so.conf.d/roboparty-ego.conf

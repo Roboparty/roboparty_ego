@@ -1,0 +1,10 @@
+prefix=@EGO_SDK_ROOT@
+exec_prefix=${prefix}
+libdir=${exec_prefix}/lib
+includedir=${prefix}/include
+
+Name: roboparty-ego
+Description: RoboParty EGO Data Acquisition Head (RPE1-2 / RP1.3) Host SDK Wrapper
+Version: @ROBOPARTY_EGO_SDK_PACKAGE_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lroboparty_ego_sdk -Wl,-rpath,${libdir}

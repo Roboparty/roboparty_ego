@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Config>
+    <ConfigStandardVersion>1.1</ConfigStandardVersion>
+    <Log>
+        <FileLogLevel>5</FileLogLevel>
+        <ConsoleLogLevel>5</ConsoleLogLevel>
+    </Log>
+    <Memory>
+        <EnableMemoryPool>true</EnableMemoryPool>
+        <MaxFrameBufferSize>2048</MaxFrameBufferSize>
+        <PipelineFrameQueueSize>10</PipelineFrameQueueSize>
+        <FrameProcessingBlockQueueSize>10</FrameProcessingBlockQueueSize>
+    </Memory>
+    <Device>
+        <EnumerateNetDevice>false</EnumerateNetDevice>
+        <LinuxUVCBackend>LibUVC</LinuxUVCBackend>
+        <Ego>
+            <LinuxUVCDefaultBackend>LibUVC</LinuxUVCDefaultBackend>
+            <LeftColor>
+                <Width>1600</Width>
+                <Height>1300</Height>
+                <FPS>30</FPS>
+                <Format>MJPG</Format>
+            </LeftColor>
+            <RightColor>
+                <Width>1600</Width>
+                <Height>1300</Height>
+                <FPS>30</FPS>
+                <Format>MJPG</Format>
+            </RightColor>
+        </Ego>
+    </Device>
+</Config>

@@ -1,0 +1,84 @@
+#!/usr/bin/make -f
+
+export DH_VERBOSE = 1
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+include /usr/share/dpkg/architecture.mk
+
+VENDOR_DIR := $(CURDIR)/vendor/ego-sdk
+VENDOR_TAR := $(VENDOR_DIR)/OrbbecSDK_v2.9.0_202608070730_75392ad_linux_arm64.tar.gz
+VENDOR_STAGE := $(CURDIR)/debian/tmp-vendor
+SDK_INSTALL_ROOT := /opt/roboparty/ego/sdk
+
+%:
+	dh $@ --buildsystem=cmake+ninja
+
+override_dh_auto_configure:
+	@if [ "$(DEB_HOST_ARCH)" != "arm64" ]; then \
+		echo "ERROR: RL-03 forbids Debian packaging on non-arm64 arch ($(DEB_HOST_ARCH))" >&2; \
+		exit 1; \
+	fi
+	@if [ -f "$(VENDOR_TAR)" ]; then \
+		"$(CURDIR)/scripts/input_check.sh"; \
+		rm -rf "$(VENDOR_STAGE)"; \
+		mkdir -p "$(VENDOR_STAGE)"; \
+		tar -xzf "$(VENDOR_TAR)" -C "$(VENDOR_STAGE)"; \
+		VENDOR_ROOT=$$(find "$(VENDOR_STAGE)" -maxdepth 2 -type d -name include -printf '%h\n' | head -n 1); \
+		if [ -z "$$VENDOR_ROOT" ]; then \
+			echo "ERROR: Extracted vendor tar missing include/ directory" >&2; \
+			exit 1; \
+		fi; \
+		echo "$$VENDOR_ROOT" > "$(VENDOR_STAGE)/.vendor_root"; \
+		dh_auto_configure -- \
+			-DCMAKE_BUILD_TYPE=Release \
+			-DCMAKE_INSTALL_PREFIX=/usr \
+			-DCMAKE_INSTALL_LIBDIR=lib/$(DEB_HOST_MULTIARCH) \
+			-DROBOPARTY_EGO_UPSTREAM_SDK_VERSION=2.9.0 \
+			-DROBOPARTY_EGO_PACKAGE_REVISION=1 \
+			-DROBOPARTY_EGO_SDK_INSTALL_ROOT=$(SDK_INSTALL_ROOT) \
+			-DROBOPARTY_EGO_WITH_ORBBEC_SDK=ON \
+			-DROBOPARTY_EGO_ORBBEC_SDK_DIR="$$VENDOR_ROOT" \
+			-DROBOPARTY_EGO_BUILD_TESTS=ON \
+			-DROBOPARTY_EGO_BUILD_EXAMPLES=ON; \
+	elif [ "$${ROBOPARTY_EGO_ALLOW_STUB_VENDOR:-0}" = "1" ]; then \
+		echo "WARNING: Building stub package (ROBOPARTY_EGO_ALLOW_STUB_VENDOR=1)"; \
+		dh_auto_configure -- \
+			-DCMAKE_BUILD_TYPE=Release \
+			-DCMAKE_INSTALL_PREFIX=/usr \
+			-DCMAKE_INSTALL_LIBDIR=lib/$(DEB_HOST_MULTIARCH) \
+			-DROBOPARTY_EGO_UPSTREAM_SDK_VERSION=2.9.0 \
+			-DROBOPARTY_EGO_PACKAGE_REVISION=1 \
+			-DROBOPARTY_EGO_SDK_INSTALL_ROOT=$(SDK_INSTALL_ROOT) \
+			-DROBOPARTY_EGO_WITH_ORBBEC_SDK=OFF \
+			-DROBOPARTY_EGO_BUILD_TESTS=ON \
+			-DROBOPARTY_EGO_BUILD_EXAMPLES=ON; \
+	else \
+		echo "ERROR: Missing locked vendor tar $(VENDOR_TAR) (RL-08 / SUP-01)." >&2; \
+		echo "Populate vendor/ego-sdk/ and SHA256SUMS first; cross-repo fetch is forbidden." >&2; \
+		exit 1; \
+	fi
+
+override_dh_auto_install:
+	dh_auto_install --destdir=$(CURDIR)/debian/tmp
+	mkdir -p $(CURDIR)/debian/tmp$(SDK_INSTALL_ROOT)/include \
+	         $(CURDIR)/debian/tmp$(SDK_INSTALL_ROOT)/lib \
+	         $(CURDIR)/debian/tmp$(SDK_INSTALL_ROOT)/bin \
+	         $(CURDIR)/debian/tmp$(SDK_INSTALL_ROOT)/examples \
+	         $(CURDIR)/debian/tmp$(SDK_INSTALL_ROOT)/shared
+	@if [ -f "$(VENDOR_STAGE)/.vendor_root" ]; then \
+		VENDOR_ROOT=$$(cat "$(VENDOR_STAGE)/.vendor_root"); \
+		cp -a "$$VENDOR_ROOT/." "$(CURDIR)/debian/tmp$(SDK_INSTALL_ROOT)/"; \
+	fi
+
+override_dh_strip:
+	# RL-08: Preserve verbatim vendor prebuilt binaries/libraries without stripping.
+	dh_strip -XlibOrbbecSDK -Xextensions -Xbin/ob_
+
+override_dh_shlibdeps:
+	# Optional vendor GPU depth plugin (extensions/depthengine) references libEGL.so.1;
+	# exclude it so headless ARM64 robot hosts do not pull unnecessary GPU packages.
+	dh_shlibdeps -l$(CURDIR)/debian/tmp$(SDK_INSTALL_ROOT)/lib -Xextensions/depthengine
+
+override_dh_auto_clean:
+	dh_auto_clean
+	rm -rf "$(VENDOR_STAGE)"

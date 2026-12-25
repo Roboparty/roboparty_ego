@@ -1,0 +1,13 @@
+# DOC-EGO-SR Section 6.1 (L206) & RL-24 mandate installing the locked vendor SDK
+# and RoboParty SDK wrapper under /opt/roboparty/ego/sdk preserving original layout.
+roboparty-ego-sdk: dir-or-file-in-opt opt/roboparty*
+
+# RL-08 mandates shipping the locked V1.0 OrbbecSDK v2.9.0 arm64 vendor binaries/libraries
+# verbatim from Roboparty/rp1_deploy_wbc without repacking, stripping, or relinking upstream artifacts.
+roboparty-ego-sdk: custom-library-search-path RUNPATH * [opt/roboparty/ego/sdk/lib/extensions/*]
+roboparty-ego-sdk: embedded-library * opt/roboparty/ego/sdk/lib/libOrbbecSDK.so.2.9.0
+roboparty-ego-sdk: embedded-library * opt/roboparty/ego/sdk/bin/ob_timestamp_tracker
+roboparty-ego-sdk: unstripped-binary-or-object opt/roboparty/ego/sdk/bin/ob_*
+roboparty-ego-sdk: unstripped-binary-or-object opt/roboparty/ego/sdk/lib/libOrbbecSDK.so.2.9.0
+roboparty-ego-sdk: unstripped-binary-or-object opt/roboparty/ego/sdk/lib/extensions/*
+
