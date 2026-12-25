@@ -35,3 +35,25 @@ debian/roboparty-ego*/
 # Vendor tarballs are tracked via explicit policy/LFS once SUP-01/SUP-02 are signed off
 # (keep vendor/ego-sdk/README.md and vendor/ego-sdk/SHA256SUMS tracked)
 vendor/ego-sdk/extracted/
+
+# Local CI/packaging/APT staging & GPG key generation outputs (never commit private keys)
+downloaded-debs/
+apt-public/
+apt-internal/
+roboparty-apt-keys/
+PRIVATE_DO_NOT_COMMIT.asc
+
+# Disallowed documentation directories and process/test/draft markdown notes
+doc/
+docs/
+*_PLAN.md
+*_REPORT.md
+*_SETUP.md
+*_GUIDE.md
+*_NOTES.md
+*_CHECKLIST.md
+*_SUMMARY.md
+*_HANDOFF.md
+TEST_*.md
+TODO*.md
+CHANGELOG*.md

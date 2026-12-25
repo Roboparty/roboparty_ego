@@ -1,6 +1,6 @@
 # Roboparty/roboparty_ego
 
-Host-side SDK wrapper, udev rules, unified `ego-cli` management tool, four-package Debian packaging, and seven-stage CI/CD pipeline for the **RP1.3 EGO Data Acquisition Head (RPE1-2)** (`DOC-EGO-SR` V0.7).
+Host-side SDK wrapper, udev rules, unified `ego-cli` management tool, four-package Debian packaging, and seven-stage CI/CD pipeline for the **RP1.3 EGO Data Acquisition Head (RPE1-2)**.
 
 ## Scope & Architecture
 
@@ -21,13 +21,12 @@ roboparty_ego/
 ├── src/sdk/                   # OrbbecSdkBackend (sole device channel), MockBackend, EgoSdk, OTA, MCAP
 ├── src/cli/main.cpp           # ego-cli <sn|version|ota|diag> [--json] [--quiet]
 ├── examples/                  # pkg-config smoke check example
-├── udev/                      # Verbatim vendor udev rules + provenance README
-├── packaging/                 # profile.d, systemd environment.d, ld.so.conf.d, pkg-config template
+├── udev/                      # Verbatim vendor udev rules (non-root USB access)
+├── packaging/                 # profile.d, environment.d, ld.so.conf.d, pkg-config, ego-cli(1) manpage, apt/, USB-only XML
 ├── debian/                    # Four-package control/rules/changelog & idempotent maintainer scripts
 ├── scripts/                   # CI/CD gate scripts (lint, input-check, build_deb, linkage, smoke, device, apt)
 ├── vendor/ego-sdk/            # Locked V1.0 vendor tar drop-in & SHA256SUMS (zero cross-repo fetch)
-├── .github/workflows/ci.yml   # 7-stage CI/CD gate & 5-platform matrix
-├── docs/                      # Non-developer install/rollback guide & ego-cli(1) manpage
+├── .github/workflows/ci.yml   # 7-stage CI/CD gate (ARM64 Ubuntu 20.04/22.04, debian:12-slim, optional amd64)
 └── tests/                     # C++ unit tests + Python static/packaging/redline verifier
 ```
 
@@ -42,6 +41,6 @@ python3 tests/verify_packaging.py
 
 ## ARM64 Debian Packaging & Operations
 
-- Place the locked V1.0 vendor tarball into `vendor/ego-sdk/` and sign off `vendor/ego-sdk/SHA256SUMS` (`SUP-01` / `SUP-02`).
+- Place the locked V1.0 vendor tarball into `vendor/ego-sdk/` and verify `vendor/ego-sdk/SHA256SUMS`.
 - Run `./scripts/lint_check.sh`, `./scripts/input_check.sh`, and `./scripts/build_deb.sh` on an `arm64` host/container.
-- For field installation, version pinning, and rollback instructions, see [docs/INSTALL_AND_ROLLBACK.md](docs/INSTALL_AND_ROLLBACK.md).
+- Install built packages on an `arm64` host via `sudo apt-get install ./roboparty-ego*_arm64.deb` (see `man ego-cli` for CLI usage).

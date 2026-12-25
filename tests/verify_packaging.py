@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Automated static, packaging, Debian control/script, udev, CI/CD, hygiene, and redline
-compliance verifier for Roboparty/roboparty_ego (RL-01 through RL-30).
+compliance verifier for Roboparty/roboparty_ego (RL-01 through RL-31).
 
 Runs cross-platform (Windows + Linux) and is invoked by both local pre-commit checks
 and CI Stage 1 (lint).
@@ -57,12 +57,12 @@ def check_required_files() -> None:
         "tests/test_ego_core.cpp",
         "tests/verify_packaging.py",
         "udev/90-roboparty-ego.rules",
-        "udev/README.md",
         "packaging/roboparty-ego.pc.in",
         "packaging/roboparty-ego.sh",
         "packaging/90-roboparty-ego.conf",
         "packaging/roboparty-ego-ld.conf",
         "packaging/orbbec-sdk-usb-only.xml",
+        "packaging/ego-cli.1",
         "debian/source/format",
         "debian/control",
         "debian/changelog",
@@ -93,11 +93,9 @@ def check_required_files() -> None:
         "vendor/ego-sdk/README.md",
         "vendor/ego-sdk/SHA256SUMS",
         ".github/workflows/ci.yml",
-        "docs/INSTALL_AND_ROLLBACK.md",
-        "docs/ego-cli.1",
     ]
     missing = [p for p in required if not (REPO_ROOT / p).is_file()]
-    check(not missing, f"All {len(required)} required project/packaging/CI/doc files exist"
+    check(not missing, f"All {len(required)} required project/packaging/CI files exist"
           + (f" (missing: {missing})" if missing else ""))
 
 
@@ -109,6 +107,9 @@ def check_lf_line_endings() -> None:
         "packaging/roboparty-ego-ld.conf",
         "packaging/roboparty-ego.pc.in",
         "packaging/orbbec-sdk-usb-only.xml",
+        "packaging/ego-cli.1",
+        "packaging/apt/install_apt_source.sh",
+        "packaging/apt/roboparty-ego.list.in",
         ".github/workflows/ci.yml",
         "vendor/ego-sdk/SHA256SUMS",
     ]
@@ -223,6 +224,17 @@ def check_debian_install_and_maintscripts() -> None:
         "etc/ld.so.conf.d/roboparty-ego.conf",
     ):
         check(req in tools_inst, f"RL-24 roboparty-ego-tools installs {req}")
+
+    tools_manpages = read_text("debian/roboparty-ego-tools.manpages")
+    manpage_lines = [
+        line.strip()
+        for line in tools_manpages.splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    check(
+        manpage_lines == ["packaging/ego-cli.1"] and "docs/" not in tools_manpages,
+        f"RL-24 debian/roboparty-ego-tools.manpages points strictly to packaging/ego-cli.1 without docs/ (got {manpage_lines})",
+    )
 
     # RL-11 / RL-30: udev postinst/postrm safely invoke udevadm
     udev_postinst = read_text("debian/roboparty-ego-udev.postinst")
@@ -347,9 +359,15 @@ def check_static_source_redlines() -> None:
         if rel.startswith(
             (
                 ".git/",
+                ".zcode/",
+                ".embedded-flow/",
                 "build/",
+                "build-",
                 "out/",
                 "obj-",
+                "downloaded-debs/",
+                "apt-public/",
+                "apt-internal/",
                 "debian/tmp/",
                 "debian/tmp-vendor/",
                 "debian/.debhelper/",
@@ -371,6 +389,151 @@ def check_static_source_redlines() -> None:
         if secret_re.search(content):
             secret_hits.append(rel)
     check(not secret_hits, f"RL-14 zero hardcoded tokens or private keys in repository (hits: {secret_hits})")
+
+
+def check_repo_doc_hygiene() -> None:
+    transient_prefixes = (
+        ".git/",
+        ".zcode/",
+        ".embedded-flow/",
+        "build/",
+        "build-",
+        "out/",
+        "obj-",
+        "downloaded-debs/",
+        "apt-public/",
+        "apt-internal/",
+        "debian/tmp/",
+        "debian/tmp-vendor/",
+        "debian/.debhelper/",
+        "debian/roboparty-ego/",
+        "debian/roboparty-ego-sdk/",
+        "debian/roboparty-ego-udev/",
+        "debian/roboparty-ego-tools/",
+        "vendor/ego-sdk/extracted/",
+    )
+
+    in_git_repo = False
+    git_bin = shutil.which("git")
+    if git_bin:
+        probe = subprocess.run(
+            [git_bin, "-C", str(REPO_ROOT), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        in_git_repo = probe.returncode == 0 and probe.stdout.strip() == "true"
+
+    tracked_files = []
+    repo_files = []
+    if in_git_repo and git_bin:
+        cached = subprocess.run(
+            [git_bin, "-C", str(REPO_ROOT), "-c", "core.quotepath=false", "ls-files", "--cached"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        others = subprocess.run(
+            [
+                git_bin,
+                "-C",
+                str(REPO_ROOT),
+                "-c",
+                "core.quotepath=false",
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=True,
+        )
+        tracked_files = sorted(
+            {line.strip().replace("\\", "/") for line in cached.stdout.splitlines() if line.strip()}
+        )
+        untracked_files = sorted(
+            {line.strip().replace("\\", "/") for line in others.stdout.splitlines() if line.strip()}
+        )
+        repo_files = sorted(set(tracked_files) | set(untracked_files))
+
+        tracked_workflow_hits = [
+            p
+            for p in tracked_files
+            if p in (".zcode", ".embedded-flow") or p.startswith((".zcode/", ".embedded-flow/"))
+        ]
+        check(
+            not tracked_workflow_hits,
+            f"RL-01/RL-25 zero tracked .zcode/ or .embedded-flow/ files in git (hits: {tracked_workflow_hits})",
+        )
+
+        tracked_key_hits = [
+            p
+            for p in tracked_files
+            if re.search(r"(^|/)(roboparty-apt-keys/|PRIVATE_DO_NOT_COMMIT\.asc$)", p)
+        ]
+        check(
+            not tracked_key_hits,
+            f"RL-14 zero tracked APT GPG key dirs or PRIVATE_DO_NOT_COMMIT.asc (hits: {tracked_key_hits})",
+        )
+    else:
+        for p in REPO_ROOT.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(REPO_ROOT).as_posix()
+            if rel.startswith(transient_prefixes):
+                continue
+            repo_files.append(rel)
+        repo_files.sort()
+
+        workflow_dir_hits = [d for d in (".zcode", ".embedded-flow") if (REPO_ROOT / d).exists()]
+        check(
+            not workflow_dir_hits,
+            f"RL-01/RL-25 zero .zcode/ or .embedded-flow/ dirs in exported tree (hits: {workflow_dir_hits})",
+        )
+
+    forbidden_ws_dirs = [d for d in ("参考文件", "需求输入") if (REPO_ROOT / d).exists()]
+    forbidden_ws_paths = [p for p in repo_files if re.search(r"(^|/)(参考文件|需求输入)(/|$)", p)]
+    check(
+        not forbidden_ws_dirs and not forbidden_ws_paths,
+        f"RL-01/RL-25 zero forbidden workspace dirs (dirs: {forbidden_ws_dirs}, paths: {forbidden_ws_paths})",
+    )
+
+    forbidden_doc_dirs = [d for d in ("doc", "docs") if (REPO_ROOT / d).exists()]
+    forbidden_doc_paths = [p for p in repo_files if re.search(r"(^|/)docs?/", p)]
+    check(
+        not forbidden_doc_dirs and not forbidden_doc_paths,
+        f"Doc hygiene: zero doc/ or docs/ directories or paths (dirs: {forbidden_doc_dirs}, paths: {forbidden_doc_paths})",
+    )
+
+    doc_pattern_re = re.compile(
+        r"^(?:.*_(?:PLAN|REPORT|SETUP|GUIDE|NOTES|CHECKLIST|SUMMARY|HANDOFF)\.md|TEST_.*\.md|TODO.*\.md|CHANGELOG.*\.md)$",
+        re.IGNORECASE,
+    )
+    pattern_hits = [p for p in repo_files if doc_pattern_re.match(Path(p).name)]
+    check(
+        not pattern_hits,
+        f"Doc hygiene: zero forbidden process/test/plan/handoff markdown files (hits: {pattern_hits})",
+    )
+
+    cjk_re = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+    cjk_doc_hits = [
+        p for p in repo_files if p.lower().endswith((".md", ".txt")) and cjk_re.search(p)
+    ]
+    check(
+        not cjk_doc_hits,
+        f"Doc hygiene: zero Chinese-named .md/.txt files in repository (hits: {cjk_doc_hits})",
+    )
+
+    allowed_markdown = {"README.md", "vendor/ego-sdk/README.md"}
+    disallowed_md = [
+        p for p in repo_files if p.lower().endswith(".md") and p not in allowed_markdown
+    ]
+    check(
+        not disallowed_md,
+        f"Doc hygiene: all repository Markdown files match strict whitelist {sorted(allowed_markdown)} (disallowed: {disallowed_md})",
+    )
 
 
 def check_shell_syntax_and_idempotency() -> None:
@@ -459,6 +622,7 @@ def main() -> int:
     check_udev_rules()
     check_ci_workflow()
     check_static_source_redlines()
+    check_repo_doc_hygiene()
     check_shell_syntax_and_idempotency()
 
     if failures:

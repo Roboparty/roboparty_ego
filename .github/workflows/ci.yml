@@ -20,10 +20,33 @@ jobs:
   # Stage 1: lint (DOC-EGO-SR 6.3 L227 / RL-14 / RL-25 / RL-30)
   lint:
     name: "1/7 lint (shellcheck + control/manifest + hygiene)"
-    runs-on: ubuntu-22.04
+    runs-on: [self-hosted, Linux, ARM64, "24.04"]
+    outputs:
+      pkg_version: ${{ steps.pkg-version.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Extract package version and verify tag vs debian/changelog
+        id: pkg-version
+        run: |
+          CHANGELOG_VERSION="$(head -n 1 debian/changelog | grep -oP '\((.*?)\)' | tr -d '()' | cut -d'-' -f1)"
+          if [ -z "${CHANGELOG_VERSION}" ]; then
+            echo "::error::Failed to parse upstream version from debian/changelog"
+            exit 1
+          fi
+          echo "version=${CHANGELOG_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Changelog upstream version: ${CHANGELOG_VERSION}"
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VERSION="${GITHUB_REF#refs/tags/v}"
+            echo "Tag version:                ${TAG_VERSION}"
+            if [ "${TAG_VERSION}" != "${CHANGELOG_VERSION}" ]; then
+              echo "::error::Version mismatch! tag=v${TAG_VERSION}, debian/changelog=${CHANGELOG_VERSION}"
+              exit 1
+            fi
+            echo "Tag matches debian/changelog: v${TAG_VERSION}"
+          fi
 
       - name: Install lint dependencies
         run: |
@@ -38,7 +61,7 @@ jobs:
   # Stage 2: input-check (DOC-EGO-SR 6.3 L228 / T04 / RL-08)
   input-check:
     name: "2/7 input-check (vendor tar SHA256 lock)"
-    runs-on: ubuntu-22.04
+    runs-on: [self-hosted, Linux, ARM64, "24.04"]
     needs: [lint]
     steps:
       - name: Checkout repository
@@ -47,9 +70,53 @@ jobs:
       - name: Verify locked V1.0 vendor SDK tarball SHA256 and layout
         run: ./scripts/input_check.sh
 
+  # Stage 3a (optional x86_64): compile + CLI/SDK unit tests ONLY (no DEB publishing, RL-03)
+  # Enabled via repository variable ENABLE_X64_RUNNER=true (avoids GitHub-hosted billing block on private repos).
+  build-amd64:
+    name: "3/7 build (dev-x86_64 / amd64 / ubuntu:22.04)"
+    needs: [input-check]
+    if: vars.ENABLE_X64_RUNNER == 'true'
+    runs-on: ${{ vars.X64_RUNNER_LABEL || 'ubuntu-22.04' }}
+    container:
+      image: ubuntu:22.04
+    strategy:
+      matrix:
+        include:
+          - platform: dev-x86_64
+            arch: amd64
+            image: ubuntu:22.04
+            use_vendor_sdk: "OFF"
+    steps:
+      - name: Install container checkout prerequisites
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates tar
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build toolchain
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config \
+            libusb-1.0-0-dev libudev-dev python3 python3-yaml ca-certificates
+
+      - name: Configure, build, and run CTest unit tests
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DROBOPARTY_EGO_WITH_ORBBEC_SDK=${{ matrix.use_vendor_sdk }} \
+            -DROBOPARTY_EGO_BUILD_TESTS=ON \
+            -DROBOPARTY_EGO_BUILD_EXAMPLES=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure -V
+          ./build/ego-cli version --json
+
   # Stage 3: build (DOC-EGO-SR 6.3 L229, L235-240 / RL-03)
-  # Matrix:
-  #   - amd64 ubuntu:22.04: compile + CLI/SDK unit tests ONLY (no DEB publishing, RL-03)
+  # Matrix (routed to RoboParty OrangePi ARM64 CI/CD cluster):
   #   - arm64 ubuntu:22.04 (RDK X5 / Jetson Orin NX / RK3588)
   #   - arm64 ubuntu:20.04 (Jetson Orin NX)
   build:
@@ -62,22 +129,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: dev-x86_64
-            arch: amd64
-            image: ubuntu:22.04
-            runner: ubuntu-22.04
-            use_vendor_sdk: "OFF"
           - platform: rdk-x5-rk3588-orin-2204
             arch: arm64
             image: ubuntu:22.04
-            runner: [self-hosted, linux, arm64]
+            runner: [self-hosted, Linux, ARM64, "24.04"]
             use_vendor_sdk: "ON"
           - platform: jetson-orin-nx-2004
             arch: arm64
             image: ubuntu:20.04
-            runner: [self-hosted, linux, arm64]
+            runner: [self-hosted, Linux, ARM64, "24.04"]
             use_vendor_sdk: "ON"
     steps:
+      - name: Install container checkout prerequisites
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates tar
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -117,10 +185,11 @@ jobs:
 
   # Stage 4: package (DOC-EGO-SR 6.3 L230 / RL-03 / RL-09 / RL-24 / RL-26)
   # Strictly arm64 ONLY; amd64 packaging is forbidden by RL-03.
+  # Covers both required target host OS versions: Ubuntu 22.04 and Ubuntu 20.04 (arm64).
   package:
     name: "4/7 package (arm64 ${{ matrix.distro }} dpkg-buildpackage + lintian)"
-    needs: [build]
-    runs-on: [self-hosted, linux, arm64]
+    needs: [lint, build]
+    runs-on: [self-hosted, Linux, ARM64, "24.04"]
     container:
       image: ${{ matrix.image }}
     strategy:
@@ -132,6 +201,12 @@ jobs:
           - distro: ubuntu-20.04
             image: ubuntu:20.04
     steps:
+      - name: Install container checkout prerequisites
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates tar
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -146,12 +221,14 @@ jobs:
       - name: Build four arm64 DEB packages and run lintian + linkage gate
         env:
           CI: "true"
-        run: ./scripts/build_deb.sh out/deb-${{ matrix.distro }}
+        run: |
+          rm -rf "out/deb-${{ matrix.distro }}"
+          ./scripts/build_deb.sh "out/deb-${{ matrix.distro }}"
 
       - name: Upload arm64 DEB artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: deb-arm64-${{ matrix.distro }}
+          name: roboparty-ego-v${{ needs.lint.outputs.pkg_version }}-arm64-${{ matrix.distro }}
           path: out/deb-${{ matrix.distro }}/*.deb
           if-no-files-found: error
 
@@ -159,8 +236,8 @@ jobs:
   # Covers Ubuntu 22.04 arm64, Ubuntu 20.04 arm64, and device-less debian:12-slim arm64 container.
   install-smoke:
     name: "5/7 install-smoke (${{ matrix.target }})"
-    needs: [package]
-    runs-on: [self-hosted, linux, arm64]
+    needs: [lint, package]
+    runs-on: [self-hosted, Linux, ARM64, "24.04"]
     container:
       image: ${{ matrix.image }}
     strategy:
@@ -169,24 +246,33 @@ jobs:
         include:
           - target: ubuntu-22.04-arm64
             image: ubuntu:22.04
-            artifact: deb-arm64-ubuntu-22.04
+            distro: ubuntu-22.04
             mode: ubuntu
           - target: ubuntu-20.04-arm64
             image: ubuntu:20.04
-            artifact: deb-arm64-ubuntu-20.04
+            distro: ubuntu-20.04
             mode: ubuntu
           - target: debian-12-slim-deviceless-arm64
             image: debian:12-slim
-            artifact: deb-arm64-ubuntu-22.04
+            distro: ubuntu-22.04
             mode: debian-slim
     steps:
+      - name: Install container checkout prerequisites
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates tar
+
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Clean stale artifact directory on self-hosted workspace
+        run: rm -rf ./downloaded-debs
 
       - name: Download built arm64 DEB artifacts
         uses: actions/download-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: roboparty-ego-v${{ needs.lint.outputs.pkg_version }}-arm64-${{ matrix.distro }}
           path: ./downloaded-debs
 
       - name: Install runtime prerequisites (Ubuntu matrix)
@@ -201,19 +287,23 @@ jobs:
         run: ./scripts/idempotency_smoke.sh --mode "${{ matrix.mode }}" --deb-dir ./downloaded-debs
 
   # Stage 6: device-test (DOC-EGO-SR 6.3 L232, L237-238 / RL-11 / RL-28 / RL-30)
-  # Note: Primary board label (RDK X5 vs Orin NX) will be finalized once EGO-SW-01 is locked.
+  # Enabled via repository variable ENABLE_EGO_HW_TEST=true once an ego-hw hardware runner is online.
   device-test:
     name: "6/7 device-test (ARM64 self-hosted hardware runner + OTA dry-run)"
-    needs: [install-smoke]
-    runs-on: [self-hosted, linux, arm64, ego-hw]
+    needs: [lint, install-smoke]
+    if: vars.ENABLE_EGO_HW_TEST == 'true'
+    runs-on: [self-hosted, Linux, ARM64, ego-hw]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Clean stale artifact directory on self-hosted workspace
+        run: rm -rf ./downloaded-debs
+
       - name: Download built arm64 DEB artifacts
         uses: actions/download-artifact@v4
         with:
-          name: deb-arm64-ubuntu-22.04
+          name: roboparty-ego-v${{ needs.lint.outputs.pkg_version }}-arm64-ubuntu-22.04
           path: ./downloaded-debs
 
       - name: Install DEB packages on hardware runner
@@ -229,20 +319,28 @@ jobs:
 
   # Stage 7: publish (DOC-EGO-SR 6.3 L233, 6.4 L245-249 / RL-03 / RL-14 / RL-15 / RL-25 / RL-26 / RL-29)
   # Triggered strictly on tag v<major>.<minor>.<patch>.
+  # Runs on RoboParty OrangePi ARM64 self-hosted cluster; publishes self-hosted dual-distro signed APT repo.
   # Uses repository secrets / deploy key ONLY (never personal credentials).
   publish:
     name: "7/7 publish (tag-only signed APT repo)"
-    needs: [device-test]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-22.04
+    needs: [lint, install-smoke, device-test]
+    if: >-
+      !cancelled() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.install-smoke.result == 'success' &&
+      (needs.device-test.result == 'success' || needs.device-test.result == 'skipped')
+    runs-on: [self-hosted, Linux, ARM64, "24.04"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Clean stale workspace directories on self-hosted runner
+        run: rm -rf ./downloaded-debs ./apt-public ./apt-internal
+
       - name: Download built arm64 DEB artifacts (Ubuntu 22.04 & Ubuntu 20.04)
         uses: actions/download-artifact@v4
         with:
-          pattern: deb-arm64-ubuntu-*
+          pattern: roboparty-ego-v${{ needs.lint.outputs.pkg_version }}-arm64-ubuntu-*
           path: ./downloaded-debs
 
       - name: Install APT signing tools
@@ -282,9 +380,14 @@ jobs:
               echo "APT_SYNC_BACKEND=artifact-only: skipping remote pull"
               ;;
             oss)
-              curl -fsSL "https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-linux-amd64.zip" -o /tmp/ossutil.zip
-              unzip -qo /tmp/ossutil.zip -d /tmp/ossutil
-              sudo install -m 0755 /tmp/ossutil/ossutil-*/ossutil /usr/local/bin/ossutil
+              if ! command -v ossutil >/dev/null 2>&1; then
+                OSS_ARCH="$(dpkg --print-architecture)"
+                OSS_TMP="$(mktemp -d)"
+                curl -fsSL "https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-linux-${OSS_ARCH}.zip" -o "${OSS_TMP}/ossutil.zip"
+                unzip -qo "${OSS_TMP}/ossutil.zip" -d "${OSS_TMP}/ossutil"
+                sudo install -m 0755 "${OSS_TMP}"/ossutil/ossutil-*/ossutil /usr/local/bin/ossutil
+                rm -rf "${OSS_TMP}"
+              fi
               [ -n "${APT_PUBLIC_REMOTE_URI}" ] && ossutil -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" cp -r -u "${APT_PUBLIC_REMOTE_URI%/}/" ./apt-public/ || true
               [ -n "${APT_INTERNAL_REMOTE_URI}" ] && ossutil -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" cp -r -u "${APT_INTERNAL_REMOTE_URI%/}/" ./apt-internal/ || true
               ;;
@@ -309,6 +412,7 @@ jobs:
 
       - name: Build, sign, and verify multi-distro APT repositories (EGO-SW-04 safe default)
         env:
+          PKG_VERSION: ${{ needs.lint.outputs.pkg_version }}
           RELEASE_TAG: ${{ github.ref_name }}
           ROBOPARTY_APT_GPG_KEY_ID: ${{ secrets.ROBOPARTY_APT_GPG_KEY_ID }}
           ALLOW_PUBLIC_SDK_REDIST: ${{ vars.ALLOW_PUBLIC_SDK_REDIST || 'false' }}
@@ -317,7 +421,7 @@ jobs:
         run: |
           set -euo pipefail
           for distro in ubuntu-22.04 ubuntu-20.04; do
-            deb_dir="./downloaded-debs/deb-arm64-${distro}"
+            deb_dir="./downloaded-debs/roboparty-ego-v${PKG_VERSION}-arm64-${distro}"
             if [ ! -d "${deb_dir}" ]; then
               echo "ERROR: Missing artifact directory ${deb_dir}" >&2
               exit 1
