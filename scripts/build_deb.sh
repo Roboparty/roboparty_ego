@@ -38,7 +38,8 @@ mv -- "$deb" "${STAGE}/"
 
 echo "[build_deb] Running lintian (0 error gate, RL-26)..."
 if command -v lintian >/dev/null 2>&1; then
-    lintian --fail-on error "${STAGE}"/*.deb
+    # RoboOS runners lack a dpkg parent entry; lint against the Ubuntu target.
+    DEB_VENDOR=Ubuntu lintian --profile ubuntu --fail-on error "${STAGE}"/*.deb
 else
     if [ "${CI:-}" = "true" ]; then
         echo "ERROR: lintian is required in CI package stage (RL-26)" >&2
