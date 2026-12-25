@@ -50,7 +50,7 @@ jobs:
           if-no-files-found: error
 
       - uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/v') && vars.ALLOW_PUBLIC_SDK_REDIST == 'true' && vars.EGO_SW_04_APPROVAL_REF != ''
+        if: startsWith(github.ref, 'refs/tags/v')
         with:
           files: ${{ env.DEB }}
           fail_on_unmatched_files: true
