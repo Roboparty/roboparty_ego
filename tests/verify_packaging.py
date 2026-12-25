@@ -391,6 +391,7 @@ def check_shell_syntax_and_idempotency() -> None:
         "debian/roboparty-ego-sdk.postrm",
     ]
     bash_scripts = sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "scripts").glob("*.sh"))
+    bash_scripts.append("packaging/apt/install_apt_source.sh")
 
     bad_syntax = []
     for rel in posix_scripts:
@@ -403,6 +404,11 @@ def check_shell_syntax_and_idempotency() -> None:
             bad_syntax.append(f"{rel}: {res.stderr.strip()}")
     check(not bad_syntax, f"All {len(posix_scripts) + len(bash_scripts)} POSIX/bash scripts pass syntax check"
           + (f" ({bad_syntax})" if bad_syntax else ""))
+
+    if os.name == "posix":
+        exec_targets = ["debian/rules"] + bash_scripts
+        non_exec = [rel for rel in exec_targets if not os.access(REPO_ROOT / rel, os.X_OK)]
+        check(not non_exec, f"All {len(exec_targets)} CI scripts and debian/rules have +x executable bit (missing: {non_exec})")
 
     # RL-12: Verify packaging/roboparty-ego.sh 3x sourcing idempotency!
     env = os.environ.copy()

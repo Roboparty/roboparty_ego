@@ -26,6 +26,8 @@ BASH_FILES=(
     "${REPO_ROOT}/scripts/device_test.sh"
     "${REPO_ROOT}/scripts/publish_apt.sh"
     "${REPO_ROOT}/scripts/build_deb.sh"
+    "${REPO_ROOT}/scripts/init_apt_gpg_key.sh"
+    "${REPO_ROOT}/packaging/apt/install_apt_source.sh"
 )
 
 echo "[lint] Checking POSIX sh syntax..."

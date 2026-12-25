@@ -28,7 +28,7 @@ jobs:
       - name: Install lint dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends shellcheck python3
+          sudo apt-get install -y --no-install-recommends shellcheck python3 python3-yaml
 
       - name: Run lint and static redline checks (0 error gate)
         env:
@@ -87,7 +87,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config \
-            libusb-1.0-0-dev libudev-dev python3 ca-certificates
+            libusb-1.0-0-dev libudev-dev python3 python3-yaml ca-certificates
 
       - name: Stage vendored OrbbecSDK (arm64 only, zero cross-repo fetch)
         if: matrix.use_vendor_sdk == 'ON'
@@ -309,7 +309,7 @@ jobs:
 
       - name: Build, sign, and verify multi-distro APT repositories (EGO-SW-04 safe default)
         env:
-          GITHUB_REF_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ github.ref_name }}
           ROBOPARTY_APT_GPG_KEY_ID: ${{ secrets.ROBOPARTY_APT_GPG_KEY_ID }}
           ALLOW_PUBLIC_SDK_REDIST: ${{ vars.ALLOW_PUBLIC_SDK_REDIST || 'false' }}
           EGO_SW_04_APPROVAL_REF: ${{ vars.EGO_SW_04_APPROVAL_REF || '' }}
@@ -327,7 +327,7 @@ jobs:
               --public-repo-dir "./apt-public/${distro}" \
               --internal-repo-dir "./apt-internal/${distro}" \
               --suite "${APT_SUITE}" \
-              --tag "${GITHUB_REF_NAME}" \
+              --tag "${RELEASE_TAG}" \
               --gpg-key-id "${ROBOPARTY_APT_GPG_KEY_ID}"
           done
           gpg --export "${ROBOPARTY_APT_GPG_KEY_ID}" > ./apt-public/roboparty-ego.gpg
