@@ -1,0 +1,3 @@
+# RoboParty EGO ARM64 APT repository (DOC-EGO-SR 6.4 / RL-03 / RL-29)
+# Managed by packaging/apt/install_apt_source.sh or base-image baking.
+deb [arch=arm64 signed-by=/usr/share/keyrings/roboparty-ego.gpg] @APT_BASE_URL@/@DISTRO@ @SUITE@ main

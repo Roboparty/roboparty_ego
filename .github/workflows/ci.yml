@@ -239,16 +239,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download built arm64 DEB artifacts
+      - name: Download built arm64 DEB artifacts (Ubuntu 22.04 & Ubuntu 20.04)
         uses: actions/download-artifact@v4
         with:
-          name: deb-arm64-ubuntu-22.04
+          pattern: deb-arm64-ubuntu-*
           path: ./downloaded-debs
 
       - name: Install APT signing tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dpkg-dev gnupg python3 rsync
+          sudo apt-get install -y --no-install-recommends dpkg-dev gnupg python3 rsync curl unzip
 
       - name: Import RoboParty APT signing key from repository secret
         env:
@@ -260,7 +260,54 @@ jobs:
           fi
           printf '%s\n' "${APT_GPG_PRIVATE_KEY}" | gpg --batch --import
 
-      - name: Build, sign, and verify APT repository (EGO-SW-04 safe default)
+      - name: Pull existing remote APT pool for incremental history retention (T10 rollback)
+        env:
+          APT_SYNC_BACKEND: ${{ vars.APT_SYNC_BACKEND || 'artifact-only' }}
+          APT_PUBLIC_REMOTE_URI: ${{ vars.APT_PUBLIC_REMOTE_URI || '' }}
+          APT_INTERNAL_REMOTE_URI: ${{ vars.APT_INTERNAL_REMOTE_URI || '' }}
+          OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT || '' }}
+          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          AWS_ENDPOINT_URL: ${{ vars.AWS_ENDPOINT_URL || '' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          APT_RSYNC_SSH_KEY: ${{ secrets.APT_RSYNC_SSH_KEY }}
+          APT_RSYNC_KNOWN_HOSTS: ${{ secrets.APT_RSYNC_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p ./apt-public ./apt-internal
+          case "${APT_SYNC_BACKEND}" in
+            artifact-only)
+              echo "APT_SYNC_BACKEND=artifact-only: skipping remote pull"
+              ;;
+            oss)
+              curl -fsSL "https://gosspublic.alicdn.com/ossutil/1.7.19/ossutil-v1.7.19-linux-amd64.zip" -o /tmp/ossutil.zip
+              unzip -qo /tmp/ossutil.zip -d /tmp/ossutil
+              sudo install -m 0755 /tmp/ossutil/ossutil-*/ossutil /usr/local/bin/ossutil
+              [ -n "${APT_PUBLIC_REMOTE_URI}" ] && ossutil -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" cp -r -u "${APT_PUBLIC_REMOTE_URI%/}/" ./apt-public/ || true
+              [ -n "${APT_INTERNAL_REMOTE_URI}" ] && ossutil -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" cp -r -u "${APT_INTERNAL_REMOTE_URI%/}/" ./apt-internal/ || true
+              ;;
+            s3)
+              S3_ARGS=()
+              [ -n "${AWS_ENDPOINT_URL}" ] && S3_ARGS+=(--endpoint-url "${AWS_ENDPOINT_URL}")
+              [ -n "${APT_PUBLIC_REMOTE_URI}" ] && aws "${S3_ARGS[@]}" s3 sync "${APT_PUBLIC_REMOTE_URI%/}/" ./apt-public/ || true
+              [ -n "${APT_INTERNAL_REMOTE_URI}" ] && aws "${S3_ARGS[@]}" s3 sync "${APT_INTERNAL_REMOTE_URI%/}/" ./apt-internal/ || true
+              ;;
+            rsync)
+              mkdir -p ~/.ssh && chmod 700 ~/.ssh
+              printf '%s\n' "${APT_RSYNC_SSH_KEY}" > ~/.ssh/apt_deploy_key && chmod 600 ~/.ssh/apt_deploy_key
+              printf '%s\n' "${APT_RSYNC_KNOWN_HOSTS}" > ~/.ssh/known_hosts && chmod 644 ~/.ssh/known_hosts
+              [ -n "${APT_PUBLIC_REMOTE_URI}" ] && rsync -az -e "ssh -i ~/.ssh/apt_deploy_key" "${APT_PUBLIC_REMOTE_URI%/}/" ./apt-public/ || true
+              [ -n "${APT_INTERNAL_REMOTE_URI}" ] && rsync -az -e "ssh -i ~/.ssh/apt_deploy_key" "${APT_INTERNAL_REMOTE_URI%/}/" ./apt-internal/ || true
+              ;;
+            *)
+              echo "ERROR: Unsupported APT_SYNC_BACKEND='${APT_SYNC_BACKEND}'" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Build, sign, and verify multi-distro APT repositories (EGO-SW-04 safe default)
         env:
           GITHUB_REF_NAME: ${{ github.ref_name }}
           ROBOPARTY_APT_GPG_KEY_ID: ${{ secrets.ROBOPARTY_APT_GPG_KEY_ID }}
@@ -268,10 +315,63 @@ jobs:
           EGO_SW_04_APPROVAL_REF: ${{ vars.EGO_SW_04_APPROVAL_REF || '' }}
           APT_SUITE: ${{ vars.APT_PUBLISH_SUITE || 'testing' }}
         run: |
-          ./scripts/publish_apt.sh \
-            --deb-dir ./downloaded-debs \
-            --public-repo-dir ./apt-public \
-            --internal-repo-dir ./apt-internal \
-            --suite "${APT_SUITE}" \
-            --tag "${GITHUB_REF_NAME}" \
-            --gpg-key-id "${ROBOPARTY_APT_GPG_KEY_ID}"
+          set -euo pipefail
+          for distro in ubuntu-22.04 ubuntu-20.04; do
+            deb_dir="./downloaded-debs/deb-arm64-${distro}"
+            if [ ! -d "${deb_dir}" ]; then
+              echo "ERROR: Missing artifact directory ${deb_dir}" >&2
+              exit 1
+            fi
+            ./scripts/publish_apt.sh \
+              --deb-dir "${deb_dir}" \
+              --public-repo-dir "./apt-public/${distro}" \
+              --internal-repo-dir "./apt-internal/${distro}" \
+              --suite "${APT_SUITE}" \
+              --tag "${GITHUB_REF_NAME}" \
+              --gpg-key-id "${ROBOPARTY_APT_GPG_KEY_ID}"
+          done
+          gpg --export "${ROBOPARTY_APT_GPG_KEY_ID}" > ./apt-public/roboparty-ego.gpg
+          gpg --export "${ROBOPARTY_APT_GPG_KEY_ID}" > ./apt-internal/roboparty-ego.gpg
+
+      - name: Sync signed APT repositories to remote host (if configured)
+        env:
+          APT_SYNC_BACKEND: ${{ vars.APT_SYNC_BACKEND || 'artifact-only' }}
+          APT_PUBLIC_REMOTE_URI: ${{ vars.APT_PUBLIC_REMOTE_URI || '' }}
+          APT_INTERNAL_REMOTE_URI: ${{ vars.APT_INTERNAL_REMOTE_URI || '' }}
+          OSS_ENDPOINT: ${{ vars.OSS_ENDPOINT || '' }}
+          OSS_ACCESS_KEY_ID: ${{ secrets.OSS_ACCESS_KEY_ID }}
+          OSS_ACCESS_KEY_SECRET: ${{ secrets.OSS_ACCESS_KEY_SECRET }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+          AWS_ENDPOINT_URL: ${{ vars.AWS_ENDPOINT_URL || '' }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          case "${APT_SYNC_BACKEND}" in
+            artifact-only)
+              echo "APT_SYNC_BACKEND=artifact-only: skipping remote upload (see workflow artifact)"
+              ;;
+            oss)
+              [ -n "${APT_PUBLIC_REMOTE_URI}" ] && ossutil -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" cp -r -f ./apt-public/ "${APT_PUBLIC_REMOTE_URI%/}/"
+              [ -n "${APT_INTERNAL_REMOTE_URI}" ] && ossutil -e "${OSS_ENDPOINT}" -i "${OSS_ACCESS_KEY_ID}" -k "${OSS_ACCESS_KEY_SECRET}" cp -r -f ./apt-internal/ "${APT_INTERNAL_REMOTE_URI%/}/"
+              ;;
+            s3)
+              S3_ARGS=()
+              [ -n "${AWS_ENDPOINT_URL}" ] && S3_ARGS+=(--endpoint-url "${AWS_ENDPOINT_URL}")
+              [ -n "${APT_PUBLIC_REMOTE_URI}" ] && aws "${S3_ARGS[@]}" s3 sync ./apt-public/ "${APT_PUBLIC_REMOTE_URI%/}/"
+              [ -n "${APT_INTERNAL_REMOTE_URI}" ] && aws "${S3_ARGS[@]}" s3 sync ./apt-internal/ "${APT_INTERNAL_REMOTE_URI%/}/"
+              ;;
+            rsync)
+              [ -n "${APT_PUBLIC_REMOTE_URI}" ] && rsync -az -e "ssh -i ~/.ssh/apt_deploy_key" ./apt-public/ "${APT_PUBLIC_REMOTE_URI%/}/"
+              [ -n "${APT_INTERNAL_REMOTE_URI}" ] && rsync -az -e "ssh -i ~/.ssh/apt_deploy_key" ./apt-internal/ "${APT_INTERNAL_REMOTE_URI%/}/"
+              ;;
+          esac
+
+      - name: Upload verified signed APT repository artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed-apt-repos-${{ github.ref_name }}
+          path: |
+            ./apt-public
+            ./apt-internal
+          if-no-files-found: error
