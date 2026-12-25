@@ -1,7 +1,12 @@
 # Prebuilt SDK libraries and utilities are shipped unmodified.
 roboparty-ego: custom-library-search-path RUNPATH * [usr/lib/ego/lib/extensions/*]
-roboparty-ego: embedded-library * usr/lib/ego/lib/libOrbbecSDK.so.2.9.0
-roboparty-ego: embedded-library * usr/lib/ego/bin/ob_timestamp_tracker
-roboparty-ego: unstripped-binary-or-object usr/lib/ego/bin/ob_*
-roboparty-ego: unstripped-binary-or-object usr/lib/ego/lib/libOrbbecSDK.so.2.9.0
-roboparty-ego: unstripped-binary-or-object usr/lib/ego/lib/extensions/*
+roboparty-ego: embedded-library libjpeg [usr/lib/ego/lib/libOrbbecSDK.so.2.9.0]
+roboparty-ego: embedded-library libjsoncpp [usr/lib/ego/lib/libOrbbecSDK.so.2.9.0]
+roboparty-ego: embedded-library liblivemedia [usr/lib/ego/lib/libOrbbecSDK.so.2.9.0]
+roboparty-ego: embedded-library libjsoncpp [usr/lib/ego/bin/ob_timestamp_tracker]
+roboparty-ego: unstripped-binary-or-object [usr/lib/ego/bin/ob_*]
+roboparty-ego: unstripped-binary-or-object [usr/lib/ego/lib/libOrbbecSDK.so.2.9.0]
+roboparty-ego: unstripped-binary-or-object [usr/lib/ego/lib/extensions/*]
+
+# Keep the board USB policy editable as a dpkg conffile.
+roboparty-ego: udev-rule-in-etc [etc/udev/rules.d/90-ego.rules]
