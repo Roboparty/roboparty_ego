@@ -8,13 +8,9 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 SH_POSIX_FILES=(
     "${REPO_ROOT}/packaging/roboparty-ego.sh"
-    "${REPO_ROOT}/debian/roboparty-ego-udev.postinst"
-    "${REPO_ROOT}/debian/roboparty-ego-udev.postrm"
-    "${REPO_ROOT}/debian/roboparty-ego-tools.postinst"
-    "${REPO_ROOT}/debian/roboparty-ego-tools.prerm"
-    "${REPO_ROOT}/debian/roboparty-ego-tools.postrm"
-    "${REPO_ROOT}/debian/roboparty-ego-sdk.postinst"
-    "${REPO_ROOT}/debian/roboparty-ego-sdk.postrm"
+    "${REPO_ROOT}/debian/roboparty-ego.postinst"
+    "${REPO_ROOT}/debian/roboparty-ego.prerm"
+    "${REPO_ROOT}/debian/roboparty-ego.postrm"
 )
 
 BASH_FILES=(
@@ -24,10 +20,7 @@ BASH_FILES=(
     "${REPO_ROOT}/scripts/linkage_check.sh"
     "${REPO_ROOT}/scripts/idempotency_smoke.sh"
     "${REPO_ROOT}/scripts/device_test.sh"
-    "${REPO_ROOT}/scripts/publish_apt.sh"
     "${REPO_ROOT}/scripts/build_deb.sh"
-    "${REPO_ROOT}/scripts/init_apt_gpg_key.sh"
-    "${REPO_ROOT}/packaging/apt/install_apt_source.sh"
 )
 
 echo "[lint] Checking POSIX sh syntax..."

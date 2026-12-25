@@ -1,10 +1,24 @@
 #!/bin/sh
-# Idempotent postinst for roboparty-ego-udev (RL-11 / RL-12 / RL-30).
-# Safe in device-less containers where udevd is not running.
+# Idempotent postinst for roboparty-ego (RL-12 / RL-19 / RL-30).
+# Never modifies or removes existing files under /var/lib/roboparty/ego.
 set -eu
+
+STATE_DIR="/var/lib/roboparty/ego"
 
 case "${1:-}" in
     configure)
+        mkdir -p "${STATE_DIR}"
+        # Allow non-root users (RL-11 / REQ-EGO-SW-SN-04 / REQ-EGO-SW-UDEV-03)
+        # to persist last_sn.json, ota.log, and lock files without sudo.
+        chmod 0777 "${STATE_DIR}"
+
+        if command -v ldconfig >/dev/null 2>&1; then
+            ldconfig >/dev/null 2>&1 || true
+        fi
+
+        if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+            systemctl daemon-reload >/dev/null 2>&1 || true
+        fi
         if command -v udevadm >/dev/null 2>&1; then
             if [ -S /run/udev/control ] || [ -d /run/udev ]; then
                 udevadm control --reload-rules >/dev/null 2>&1 || true

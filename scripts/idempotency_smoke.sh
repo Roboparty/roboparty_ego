@@ -32,7 +32,13 @@ if [ -z "${DEB_DIR}" ] || [ ! -d "${DEB_DIR}" ]; then
     exit 2
 fi
 
-UDEV_RULE="/lib/udev/rules.d/90-roboparty-ego.rules"
+shopt -s nullglob
+DEBS=("${DEB_DIR}"/roboparty-ego*.deb)
+if [[ ${#DEBS[@]} != 1 || ${DEBS[0]} != */roboparty-ego_*_arm64.deb ]]; then
+    echo 'Expected one roboparty-ego arm64 deb' >&2
+    exit 1
+fi
+UDEV_RULE="/usr/lib/udev/rules.d/90-roboparty-ego.rules"
 STATE_DIR="/var/lib/roboparty/ego"
 
 # Validate udev rule file syntax (RL-30).
@@ -60,25 +66,19 @@ SENTINEL_HASH_BEFORE="$(sha256sum "${STATE_DIR}/last_sn.json" "${STATE_DIR}/ota.
 
 if [ "${MODE}" = "debian-slim" ]; then
     echo "[smoke/debian-slim] Validating udev rule syntax and 3x maintainer-script idempotency without udevd (RL-30)..."
-    UDEV_DEB="$(find "${DEB_DIR}" -maxdepth 1 -name 'roboparty-ego-udev_*_arm64.deb' | sort | tail -n 1)"
-    if [ -z "${UDEV_DEB}" ]; then
-        echo "ERROR: Missing roboparty-ego-udev arm64 .deb in ${DEB_DIR}" >&2
-        exit 1
-    fi
-
     for i in 1 2 3; do
         echo "[smoke/debian-slim] Install pass ${i}/3..."
-        dpkg -i --force-depends "${UDEV_DEB}"
+        apt-get install -y --reinstall "${DEBS[0]}"
         validate_udev_syntax "${UDEV_RULE}"
     done
 
-    RULE_COUNT="$(find /lib/udev/rules.d -maxdepth 1 -name '*roboparty-ego*.rules' | wc -l)"
+    RULE_COUNT="$(find /usr/lib/udev/rules.d -maxdepth 1 -name '*roboparty-ego*.rules' | wc -l)"
     if [ "${RULE_COUNT}" -ne 1 ]; then
         echo "ERROR: Expected exactly 1 udev rule file, found ${RULE_COUNT} (RL-12)" >&2
         exit 1
     fi
 
-    dpkg -r roboparty-ego-udev
+    dpkg -r roboparty-ego
     if [ -e "${UDEV_RULE}" ]; then
         echo "ERROR: udev rule file still exists after package removal (RL-11)" >&2
         exit 1
@@ -109,13 +109,6 @@ if [ "${MODE}" != "ubuntu" ]; then
     exit 2
 fi
 
-echo "[smoke/ubuntu] Installing all four arm64 packages 3 consecutive times (RL-12 / T01)..."
-mapfile -t DEBS < <(find "${DEB_DIR}" -maxdepth 1 -type f -name 'roboparty-ego*_arm64.deb' | sort)
-if [ "${#DEBS[@]}" -lt 4 ]; then
-    echo "ERROR: Expected 4 arm64 .deb files in ${DEB_DIR}, found ${#DEBS[@]}" >&2
-    exit 1
-fi
-
 for i in 1 2 3; do
     echo "[smoke/ubuntu] Install pass ${i}/3..."
     apt-get install -y --reinstall "${DEBS[@]}"
@@ -123,7 +116,7 @@ done
 
 # 1. Verify single-copy udev rules and syntax.
 validate_udev_syntax "${UDEV_RULE}"
-RULE_COUNT="$(find /lib/udev/rules.d -maxdepth 1 -name '*roboparty-ego*.rules' | wc -l)"
+RULE_COUNT="$(find /usr/lib/udev/rules.d -maxdepth 1 -name '*roboparty-ego*.rules' | wc -l)"
 if [ "${RULE_COUNT}" -ne 1 ]; then
     echo "ERROR: Expected exactly 1 udev rule file, found ${RULE_COUNT} (RL-12)" >&2
     exit 1
@@ -168,7 +161,7 @@ if command -v g++ >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1; then
 fi
 
 # 6. Verify remove + reinstall preserves /var/lib/roboparty/ego (RL-19 / T10) and cleans udev rule (RL-11).
-apt-get remove -y roboparty-ego roboparty-ego-tools roboparty-ego-udev roboparty-ego-sdk
+apt-get remove -y roboparty-ego
 if [ -e "${UDEV_RULE}" ]; then
     echo "ERROR: udev rule persisted after apt-get remove (RL-11)" >&2
     exit 1

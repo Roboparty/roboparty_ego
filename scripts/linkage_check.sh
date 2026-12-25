@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage 4 post-package verification: linkage, four-package layout, and no static libusb (RL-03 / RL-09 / RL-24).
+# Stage 4 post-package verification: linkage, single-package layout, and no static libusb (RL-03 / RL-09 / RL-24).
 set -euo pipefail
 
 DEB_DIR="${1:-..}"
@@ -15,74 +15,32 @@ if find "${DEB_DIR}" -maxdepth 1 -type f \( -name 'roboparty-ego*_amd64.deb' -o 
     fail "RL-03 violation: amd64/x86_64 .deb package detected in ${DEB_DIR}"
 fi
 
-find_deb() {
-    local pkg="$1"
-    find "${DEB_DIR}" -maxdepth 1 -type f -name "${pkg}_*_arm64.deb" | sort | tail -n 1
-}
-
-SDK_DEB="$(find_deb "roboparty-ego-sdk")"
-UDEV_DEB="$(find_deb "roboparty-ego-udev")"
-TOOLS_DEB="$(find_deb "roboparty-ego-tools")"
-META_DEB="$(find_deb "roboparty-ego")"
-
-for name_var in "roboparty-ego-sdk:${SDK_DEB}" "roboparty-ego-udev:${UDEV_DEB}" "roboparty-ego-tools:${TOOLS_DEB}" "roboparty-ego:${META_DEB}"; do
-    pkg_name="${name_var%%:*}"
-    pkg_path="${name_var#*:}"
-    if [ -z "${pkg_path}" ] || [ ! -f "${pkg_path}" ]; then
-        fail "RL-24 violation: missing expected arm64 package ${pkg_name} in ${DEB_DIR}"
-    fi
-done
-
-if [ "${FAILURES}" -gt 0 ]; then
+shopt -s nullglob
+debs=("${DEB_DIR}"/roboparty-ego*.deb)
+if [[ ${#debs[@]} != 1 || ${debs[0]} != */roboparty-ego_*_arm64.deb ]]; then
+    echo "Expected exactly one unified arm64 package" >&2
     exit 1
 fi
-
-# 2. RL-09 & RL-24: Verify Depends metadata across all four packages.
-SDK_DEPS="$(dpkg-deb -f "${SDK_DEB}" Depends)"
-for dep in libusb-1.0-0 libudev1 libstdc++6; do
-    if ! printf '%s\n' "${SDK_DEPS}" | grep -q "${dep}"; then
-        fail "RL-09 violation: roboparty-ego-sdk missing Depends '${dep}' (got: ${SDK_DEPS})"
-    fi
+deb=${debs[0]}
+[[ $(dpkg-deb -f "$deb" Package) == roboparty-ego ]]
+[[ $(dpkg-deb -f "$deb" Architecture) == arm64 ]]
+deps=$(dpkg-deb -f "$deb" Depends)
+for dep in libusb-1.0-0 libudev1 libstdc++6 udev; do
+    grep -Fqx "$dep" < <(tr ',' '\n' <<< "$deps" | awk '{print $1}') || fail "Missing dependency: $dep"
 done
-
-UDEV_DEPS="$(dpkg-deb -f "${UDEV_DEB}" Depends)"
-if ! printf '%s\n' "${UDEV_DEPS}" | grep -q "udev"; then
-    fail "RL-24 violation: roboparty-ego-udev missing Depends 'udev' (got: ${UDEV_DEPS})"
-fi
-
-SDK_VER="$(dpkg-deb -f "${SDK_DEB}" Version)"
-TOOLS_DEPS="$(dpkg-deb -f "${TOOLS_DEB}" Depends)"
-if ! printf '%s\n' "${TOOLS_DEPS}" | grep -q "roboparty-ego-sdk (= ${SDK_VER})"; then
-    fail "RL-24 violation: roboparty-ego-tools must depend on exact roboparty-ego-sdk (= ${SDK_VER}); got: ${TOOLS_DEPS}"
-fi
-
-META_DEPS="$(dpkg-deb -f "${META_DEB}" Depends)"
-for dep_pkg in roboparty-ego-sdk roboparty-ego-udev roboparty-ego-tools; do
-    if ! printf '%s\n' "${META_DEPS}" | grep -q "${dep_pkg} (= ${SDK_VER})"; then
-        fail "RL-24 violation: roboparty-ego metapackage missing exact dep '${dep_pkg} (= ${SDK_VER})'; got: ${META_DEPS}"
-    fi
-done
-
-# 3. RL-24: Verify exact installed file placement.
-SDK_FILES="$(dpkg-deb -c "${SDK_DEB}")"
-if ! grep -Fq './opt/roboparty/ego/sdk/lib/libroboparty_ego_sdk.so' <<< "${SDK_FILES}"; then
-    fail "RL-24 violation: roboparty-ego-sdk missing /opt/roboparty/ego/sdk/lib/libroboparty_ego_sdk.so"
-fi
-
-UDEV_FILES="$(dpkg-deb -c "${UDEV_DEB}")"
-if ! grep -Fq './lib/udev/rules.d/90-roboparty-ego.rules' <<< "${UDEV_FILES}"; then
-    fail "RL-11/RL-24 violation: roboparty-ego-udev missing /lib/udev/rules.d/90-roboparty-ego.rules"
-fi
-
-TOOLS_FILES="$(dpkg-deb -c "${TOOLS_DEB}")"
+files=$(dpkg-deb -c "$deb")
 for req_path in \
+    './opt/roboparty/ego/sdk/lib/libroboparty_ego_sdk.so' \
+    './opt/roboparty/ego/sdk/lib/libOrbbecSDK.so.2.9.0' \
+    './usr/lib/udev/rules.d/90-roboparty-ego.rules' \
+    './etc/roboparty/ego/orbbec_sdk_usb_only.xml' \
     './usr/bin/ego-cli' \
     '/pkgconfig/roboparty-ego.pc' \
     './etc/profile.d/roboparty-ego.sh' \
     './etc/environment.d/90-roboparty-ego.conf' \
     './etc/ld.so.conf.d/roboparty-ego.conf'; do
-    if ! grep -Fq "${req_path}" <<< "${TOOLS_FILES}"; then
-        fail "RL-24 violation: roboparty-ego-tools missing '${req_path}'"
+    if ! grep -Fq "${req_path}" <<< "${files}"; then
+        fail "RL-24 violation: roboparty-ego missing '${req_path}'"
     fi
 done
 
@@ -92,8 +50,7 @@ done
 #    removal from OrbbecSDK itself is deferred to V1.x source builds.
 TMP_EXTRACT="$(mktemp -d)"
 trap 'rm -rf "${TMP_EXTRACT}"' EXIT
-dpkg-deb -x "${SDK_DEB}" "${TMP_EXTRACT}/sdk"
-dpkg-deb -x "${TOOLS_DEB}" "${TMP_EXTRACT}/tools"
+dpkg-deb -x "$deb" "$TMP_EXTRACT"
 
 CHECKED_ROBOPARTY_ELFS=0
 
@@ -135,4 +92,4 @@ if [ "${FAILURES}" -gt 0 ]; then
     exit 1
 fi
 
-echo "PASS: linkage_check verified four-package arm64 layout, exact version locks, and zero static libusb in RoboParty binaries (V1.0 Decision A)"
+echo "PASS: linkage_check verified single-package arm64 layout, dependencies, and zero static libusb in RoboParty binaries (V1.0 Decision A)"

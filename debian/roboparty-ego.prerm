@@ -1,5 +1,5 @@
 #!/bin/sh
-# prerm for roboparty-ego-tools (RL-19 / DOC-EGO-SR 6.1 L211).
+# prerm for roboparty-ego (RL-19).
 # MUST preserve all persisted data in /var/lib/roboparty/ego
 # (last_sn.json, ota.log, rollback records) across upgrade/downgrade/remove.
 set -eu

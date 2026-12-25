@@ -68,27 +68,19 @@ def check_required_files() -> None:
         "debian/changelog",
         "debian/copyright",
         "debian/rules",
-        "debian/roboparty-ego-sdk.install",
-        "debian/roboparty-ego-sdk.lintian-overrides",
-        "debian/roboparty-ego-sdk.postinst",
-        "debian/roboparty-ego-sdk.postrm",
-        "debian/roboparty-ego-udev.install",
-        "debian/roboparty-ego-udev.postinst",
-        "debian/roboparty-ego-udev.postrm",
-        "debian/roboparty-ego-tools.install",
-        "debian/roboparty-ego-tools.dirs",
-        "debian/roboparty-ego-tools.lintian-overrides",
-        "debian/roboparty-ego-tools.manpages",
-        "debian/roboparty-ego-tools.postinst",
-        "debian/roboparty-ego-tools.prerm",
-        "debian/roboparty-ego-tools.postrm",
+        "debian/roboparty-ego.install",
+        "debian/roboparty-ego.dirs",
+        "debian/roboparty-ego.manpages",
+        "debian/roboparty-ego.lintian-overrides",
+        "debian/roboparty-ego.postinst",
+        "debian/roboparty-ego.prerm",
+        "debian/roboparty-ego.postrm",
         "scripts/input_check.sh",
         "scripts/repo_hygiene_check.sh",
         "scripts/lint_check.sh",
         "scripts/linkage_check.sh",
         "scripts/idempotency_smoke.sh",
         "scripts/device_test.sh",
-        "scripts/publish_apt.sh",
         "scripts/build_deb.sh",
         "vendor/ego-sdk/README.md",
         "vendor/ego-sdk/SHA256SUMS",
@@ -108,8 +100,6 @@ def check_lf_line_endings() -> None:
         "packaging/roboparty-ego.pc.in",
         "packaging/orbbec-sdk-usb-only.xml",
         "packaging/ego-cli.1",
-        "packaging/apt/install_apt_source.sh",
-        "packaging/apt/roboparty-ego.list.in",
         ".github/workflows/ci.yml",
         "vendor/ego-sdk/SHA256SUMS",
     ]
@@ -148,47 +138,17 @@ def check_lf_line_endings() -> None:
 def check_debian_control_and_version() -> None:
     control = read_text("debian/control")
     stanzas = [s.strip() for s in re.split(r"\n\s*\n", control.strip()) if s.strip()]
-    check(len(stanzas) == 5, f"debian/control has 1 Source + 4 Package stanzas (got {len(stanzas)})")
-
-    check("debhelper-compat (= 12)" in stanzas[0],
-          "debian/control uses debhelper-compat (= 12) compatible with Ubuntu 20.04 & 22.04")
-
-    pkg_map = {}
-    for stanza in stanzas[1:]:
-        m = re.search(r"^Package:\s*(\S+)", stanza, re.M)
-        if m:
-            pkg_map[m.group(1)] = stanza
-
-    expected_pkgs = {
-        "roboparty-ego-sdk",
-        "roboparty-ego-udev",
-        "roboparty-ego-tools",
-        "roboparty-ego",
-    }
-    check(set(pkg_map.keys()) == expected_pkgs,
-          f"RL-24 four-package split exact match: {sorted(pkg_map.keys())}")
-
-    for name, stanza in pkg_map.items():
-        arch_m = re.search(r"^Architecture:\s*(\S+)", stanza, re.M)
-        arch = arch_m.group(1) if arch_m else ""
-        check(arch == "arm64", f"RL-03 {name} Architecture strictly locked to arm64 (got '{arch}')")
-
-    sdk_stanza = pkg_map.get("roboparty-ego-sdk", "")
-    for dep in ("libusb-1.0-0", "libudev1", "libstdc++6"):
-        check(dep in sdk_stanza, f"RL-09 roboparty-ego-sdk Depends includes {dep}")
-
-    udev_stanza = pkg_map.get("roboparty-ego-udev", "")
-    check(re.search(r"\budev\b", udev_stanza) is not None,
-          "RL-24 roboparty-ego-udev Depends includes udev")
-
-    tools_stanza = pkg_map.get("roboparty-ego-tools", "")
-    check("roboparty-ego-sdk (= ${binary:Version})" in tools_stanza,
-          "RL-24 roboparty-ego-tools enforces exact version lock on roboparty-ego-sdk")
-
-    meta_stanza = pkg_map.get("roboparty-ego", "")
-    for child in ("roboparty-ego-sdk", "roboparty-ego-udev", "roboparty-ego-tools"):
-        check(f"{child} (= ${{binary:Version}})" in meta_stanza,
-              f"RL-24 roboparty-ego metapackage enforces exact version lock on {child}")
+    check(len(stanzas) == 2, "One source and one binary package")
+    check("debhelper-compat (= 12)" in stanzas[0], "Ubuntu 20.04 compatible debhelper")
+    binary = stanzas[-1]
+    check(binary.startswith("Package: roboparty-ego\nArchitecture: arm64\n"), "Unified arm64 package")
+    for dep in ("libusb-1.0-0", "libudev1", "libstdc++6", "udev"):
+        check(dep in binary, f"Runtime dependency {dep}")
+    for field in ("Conflicts", "Replaces"):
+        entries = re.findall(rf"^{field}: (.*)$", binary, re.M)
+        for suffix in ("sdk", "tools", "udev"):
+            check(f"roboparty-ego-{suffix}" in ", ".join(entries).split(", "),
+                  f"{field} covers former {suffix} package")
 
     # RL-25: changelog version matches CMakeLists.txt <upstream>-<rev>
     changelog = read_text("debian/changelog")
@@ -205,15 +165,12 @@ def check_debian_control_and_version() -> None:
 
 
 def check_debian_install_and_maintscripts() -> None:
-    sdk_inst = read_text("debian/roboparty-ego-sdk.install")
-    udev_inst = read_text("debian/roboparty-ego-udev.install")
-    tools_inst = read_text("debian/roboparty-ego-tools.install")
-
-    check("opt/roboparty/ego/sdk" in sdk_inst, "RL-24 roboparty-ego-sdk installs /opt/roboparty/ego/sdk")
-    check("etc/roboparty/ego/orbbec_sdk_usb_only.xml" in sdk_inst,
-          "RL-28 roboparty-ego-sdk installs /etc/roboparty/ego/orbbec_sdk_usb_only.xml")
-    check("lib/udev/rules.d/90-roboparty-ego.rules" in udev_inst,
-          "RL-11/RL-24 roboparty-ego-udev installs /lib/udev/rules.d/90-roboparty-ego.rules")
+    manifest = read_text("debian/roboparty-ego.install")
+    check("opt/roboparty/ego/sdk" in manifest, "RL-24 roboparty-ego installs /opt/roboparty/ego/sdk")
+    check("etc/roboparty/ego/orbbec_sdk_usb_only.xml" in manifest,
+          "RL-28 roboparty-ego installs /etc/roboparty/ego/orbbec_sdk_usb_only.xml")
+    check("usr/lib/udev/rules.d/90-roboparty-ego.rules" in manifest,
+          "RL-11/RL-24 roboparty-ego installs /usr/lib/udev/rules.d/90-roboparty-ego.rules")
     for req in (
         "usr/bin/ego-cli",
         "pkgconfig/roboparty-ego.pc",
@@ -221,9 +178,9 @@ def check_debian_install_and_maintscripts() -> None:
         "etc/environment.d/90-roboparty-ego.conf",
         "etc/ld.so.conf.d/roboparty-ego.conf",
     ):
-        check(req in tools_inst, f"RL-24 roboparty-ego-tools installs {req}")
+        check(req in manifest, f"RL-24 roboparty-ego installs {req}")
 
-    tools_manpages = read_text("debian/roboparty-ego-tools.manpages")
+    tools_manpages = read_text("debian/roboparty-ego.manpages")
     manpage_lines = [
         line.strip()
         for line in tools_manpages.splitlines()
@@ -231,12 +188,12 @@ def check_debian_install_and_maintscripts() -> None:
     ]
     check(
         manpage_lines == ["packaging/ego-cli.1"] and "docs/" not in tools_manpages,
-        f"RL-24 debian/roboparty-ego-tools.manpages points strictly to packaging/ego-cli.1 without docs/ (got {manpage_lines})",
+        f"RL-24 debian/roboparty-ego.manpages points strictly to packaging/ego-cli.1 without docs/ (got {manpage_lines})",
     )
 
     # RL-11 / RL-30: udev postinst/postrm safely invoke udevadm
-    udev_postinst = read_text("debian/roboparty-ego-udev.postinst")
-    udev_postrm = read_text("debian/roboparty-ego-udev.postrm")
+    udev_postinst = read_text("debian/roboparty-ego.postinst")
+    udev_postrm = read_text("debian/roboparty-ego.postrm")
     check("udevadm control --reload-rules" in udev_postinst and "udevadm trigger" in udev_postinst,
           "RL-11 udev postinst executes udevadm control --reload-rules and udevadm trigger")
     check("/run/udev" in udev_postinst and "|| true" in udev_postinst,
@@ -315,7 +272,7 @@ def check_ci_workflow() -> None:
         ("arch: amd64", "RL-03 amd64 compile+unit-test only matrix row"),
         ("startsWith(github.ref, 'refs/tags/v')", "RL-25/RL-26 tag-only publish trigger"),
         ("ALLOW_PUBLIC_SDK_REDIST", "RL-15 EGO-SW-04 compliance gate in publish"),
-        ("'false'", "RL-15 safe default ALLOW_PUBLIC_SDK_REDIST=false"),
+        ("vars.EGO_SW_04_APPROVAL_REF", "Written SDK redistribution approval reference"),
         ("device_test.sh", "RL-30 hardware device-test & OTA dry-run"),
     ):
         check(snippet in ci_text, f"CI workflow includes {label}")
@@ -544,16 +501,11 @@ def check_shell_syntax_and_idempotency() -> None:
 
     posix_scripts = [
         "packaging/roboparty-ego.sh",
-        "debian/roboparty-ego-udev.postinst",
-        "debian/roboparty-ego-udev.postrm",
-        "debian/roboparty-ego-tools.postinst",
-        "debian/roboparty-ego-tools.prerm",
-        "debian/roboparty-ego-tools.postrm",
-        "debian/roboparty-ego-sdk.postinst",
-        "debian/roboparty-ego-sdk.postrm",
+        "debian/roboparty-ego.postinst",
+        "debian/roboparty-ego.prerm",
+        "debian/roboparty-ego.postrm",
     ]
     bash_scripts = sorted(p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / "scripts").glob("*.sh"))
-    bash_scripts.append("packaging/apt/install_apt_source.sh")
 
     bad_syntax = []
     for rel in posix_scripts:

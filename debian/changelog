@@ -1,3 +1,10 @@
+roboparty-ego (2.9.0-2) stable; urgency=medium
+
+  * Consolidate the SDK, CLI, configuration and udev rules in roboparty-ego.
+  * Replace the split packages on upgrade and preserve device state.
+
+ -- RoboParty Software BU <sw@roboparty.ai>  Fri, 25 Dec 2026 21:00:00 +0800
+
 roboparty-ego (2.9.0-1) stable; urgency=medium
 
   * Initial V1.0 Debian four-package release for RP1.3 EGO (RPE1-2).

@@ -157,7 +157,7 @@ if(ROBOPARTY_EGO_BUILD_TESTS AND BUILD_TESTING)
     endif()
 endif()
 
-# Install rules matching RL-24 four-package layout
+# Install rules matching the Debian package layout
 install(TARGETS roboparty_ego_sdk
     LIBRARY DESTINATION "${ROBOPARTY_EGO_SDK_INSTALL_ROOT}/lib"
     ARCHIVE DESTINATION "${ROBOPARTY_EGO_SDK_INSTALL_ROOT}/lib"
@@ -194,6 +194,6 @@ install(FILES packaging/roboparty-ego-ld.conf
     PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
 )
 install(FILES udev/90-roboparty-ego.rules
-    DESTINATION "/lib/udev/rules.d"
+    DESTINATION "/usr/lib/udev/rules.d"
     PERMISSIONS OWNER_READ OWNER_WRITE GROUP_READ WORLD_READ
 )

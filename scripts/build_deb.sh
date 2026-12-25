@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage 4 CI & local ARM64 Debian four-package builder (RL-03 / RL-08 / RL-09 / RL-24 / RL-26).
+# Stage 4 CI & local ARM64 Debian single-package builder (RL-03 / RL-08 / RL-09 / RL-24 / RL-26).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -26,16 +26,15 @@ PARENT_DIR="$(cd "${REPO_ROOT}/.." && pwd)"
 VERSION="$(dpkg-parsechangelog -l"${REPO_ROOT}/debian/changelog" -S Version)"
 STAGE="$(mktemp -d "${OUT_DIR}/.ego.XXXXXXXX")"
 trap 'rm -rf -- "${STAGE}"' EXIT
-for pkg in roboparty-ego{,-sdk,-tools,-udev}; do
-    deb="${PARENT_DIR}/${pkg}_${VERSION}_arm64.deb"
-    if [[ "$(dpkg-deb -f "$deb" Package)" != "$pkg" ||
-          "$(dpkg-deb -f "$deb" Version)" != "$VERSION" ||
-          "$(dpkg-deb -f "$deb" Architecture)" != arm64 ]]; then
-        echo "ERROR: Missing or inconsistent package: $deb" >&2
-        exit 1
-    fi
-    mv -- "$deb" "${STAGE}/"
-done
+pkg=roboparty-ego
+deb="${PARENT_DIR}/${pkg}_${VERSION}_arm64.deb"
+if [[ "$(dpkg-deb -f "$deb" Package)" != "$pkg" ||
+      "$(dpkg-deb -f "$deb" Version)" != "$VERSION" ||
+      "$(dpkg-deb -f "$deb" Architecture)" != arm64 ]]; then
+    echo "ERROR: Missing or inconsistent package: $deb" >&2
+    exit 1
+fi
+mv -- "$deb" "${STAGE}/"
 
 echo "[build_deb] Running lintian (0 error gate, RL-26)..."
 if command -v lintian >/dev/null 2>&1; then
@@ -48,8 +47,8 @@ else
     echo "WARN: lintian not installed locally; skipped lintian."
 fi
 
-echo "[build_deb] Running linkage & four-package layout verification..."
+echo "[build_deb] Running linkage & single-package layout verification..."
 "${SCRIPT_DIR}/linkage_check.sh" "${STAGE}"
 mv -- "${STAGE}"/*.deb "${OUT_DIR}/"
 
-echo "PASS: ARM64 Debian packages built and verified in ${OUT_DIR}"
+echo "PASS: ARM64 Debian package built and verified in ${OUT_DIR}"
