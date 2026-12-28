@@ -4,6 +4,8 @@ about: 报告问题或提出需求 / Report a bug or request a feature
 labels: triage
 ---
 
+> **⚠️ 严禁使用 AI 生成内容（包括代码、描述、评论），一经发现直接关闭 (AI-generated content is strictly prohibited and will be closed immediately)**
+
 - [ ] 🔨 构建问题 / Build issue
 - [ ] 📦 APT 安装或升级 / APT installation or upgrade
 - [ ] 📷 设备识别、采集或 SDK / Device detection, capture or SDK
@@ -27,6 +29,3 @@ labels: triage
 3.
 
 ## 期望行为 / Expected behavior
-
-> ⚠️ **禁止使用 AI 生成 Issues。AI 生成的 Issue 将被直接关闭。**
-> **Do not use AI to generate Issues. AI-generated issues will be closed immediately.**

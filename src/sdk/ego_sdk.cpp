@@ -1,9 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0
+// Copyright (C) 2026 duanleedu
+// Copyright (C) 2026 wentywenty
+
 #include "roboparty/ego/ego_sdk.hpp"
+#include "roboparty/ego/ota_manager.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <sstream>
 #include <utility>
@@ -30,6 +37,44 @@ bool configsEqual(const RecordingConfig& a, const RecordingConfig& b) {
            a.audio_enabled == b.audio_enabled &&
            a.recording_directory == b.recording_directory &&
            a.recording_filename == b.recording_filename;
+}
+
+std::string describeConfigMismatch(const RecordingConfig& expected, const RecordingConfig& actual) {
+    std::vector<std::string> diffs;
+    auto addUintDiff = [&](const char* name, uint32_t exp_v, uint32_t act_v) {
+        if (exp_v != act_v) {
+            diffs.push_back(std::string(name) + " (expected=" + std::to_string(exp_v) +
+                            ", readback=" + std::to_string(act_v) + ")");
+        }
+    };
+    auto addStrDiff = [&](const char* name, const std::string& exp_v, const std::string& act_v) {
+        if (exp_v != act_v) {
+            diffs.push_back(std::string(name) + " (expected='" + exp_v + "', readback='" + act_v + "')");
+        }
+    };
+    addUintDiff("video_width", expected.video_width, actual.video_width);
+    addUintDiff("video_height", expected.video_height, actual.video_height);
+    addUintDiff("video_fps", expected.video_fps, actual.video_fps);
+    addUintDiff("imu_sample_rate_hz", expected.imu_sample_rate_hz, actual.imu_sample_rate_hz);
+    if (expected.container_format != actual.container_format) {
+        addStrDiff("container_format", toString(expected.container_format), toString(actual.container_format));
+    }
+    addUintDiff("split_duration_min", expected.split_duration_min, actual.split_duration_min);
+    if (expected.storage_location != actual.storage_location) {
+        addStrDiff("storage_location", toString(expected.storage_location), toString(actual.storage_location));
+    }
+    if (expected.audio_enabled != actual.audio_enabled) {
+        addStrDiff("audio_enabled", expected.audio_enabled ? "true" : "false", actual.audio_enabled ? "true" : "false");
+    }
+    addStrDiff("recording_directory", expected.recording_directory, actual.recording_directory);
+    addStrDiff("recording_filename", expected.recording_filename, actual.recording_filename);
+
+    std::ostringstream oss;
+    for (size_t i = 0; i < diffs.size(); ++i) {
+        if (i > 0) oss << "; ";
+        oss << diffs[i];
+    }
+    return oss.str();
 }
 
 // Per-stream internal runtime tracker captured by value in startStreams callback (zero header bloat).
@@ -324,8 +369,93 @@ std::string utcNowIso8601() {
 
 // --- EgoSdk implementation ---
 
+namespace {
+
+std::string resolveSdkLockStateDir() {
+    if (const char* env_dir = std::getenv("ROBOPARTY_EGO_STATE_DIR")) {
+        if (*env_dir != '\0') {
+            return std::string(env_dir);
+        }
+    }
+#ifdef _WIN32
+    return (std::filesystem::temp_directory_path() / "roboparty_ego").string();
+#else
+    std::error_code ec;
+    if (std::filesystem::is_directory("/var/lib/ego", ec)) {
+        return "/var/lib/ego";
+    }
+    return (std::filesystem::temp_directory_path(ec) / "roboparty_ego").string();
+#endif
+}
+
+} // namespace
+
+struct EgoSdk::ActiveLockTable {
+    struct Entry {
+        std::unique_ptr<ExclusiveDeviceLock> lock;
+        bool streaming = false;
+        bool recording = false;
+    };
+    std::mutex mutex;
+    std::unordered_map<std::string, Entry> entries;
+};
+
 EgoSdk::EgoSdk(std::shared_ptr<IEgoSdkBackend> backend)
-    : backend_(backend ? std::move(backend) : createOrbbecSdkBackend()) {}
+    : backend_(backend ? std::move(backend) : createOrbbecSdkBackend()),
+      lock_table_(std::make_unique<ActiveLockTable>()) {}
+
+EgoSdk::~EgoSdk() = default;
+
+Status EgoSdk::acquireUsageLock(const std::string& topology_uid, bool for_stream, const char* owner_tag) {
+    if (!lock_table_ || topology_uid.empty()) {
+        return Status::success();
+    }
+    std::lock_guard<std::mutex> lk(lock_table_->mutex);
+    auto it = lock_table_->entries.find(topology_uid);
+    if (it != lock_table_->entries.end() && it->second.lock && it->second.lock->isHeld()) {
+        if (for_stream) {
+            it->second.streaming = true;
+        } else {
+            it->second.recording = true;
+        }
+        return Status::success();
+    }
+
+    auto lock = std::make_unique<ExclusiveDeviceLock>();
+    const Status st = lock->acquire(resolveSdkLockStateDir(), topology_uid, owner_tag);
+    if (!st.ok()) {
+        return st;
+    }
+
+    ActiveLockTable::Entry entry;
+    entry.lock = std::move(lock);
+    entry.streaming = for_stream;
+    entry.recording = !for_stream;
+    lock_table_->entries[topology_uid] = std::move(entry);
+    return Status::success();
+}
+
+void EgoSdk::releaseUsageLock(const std::string& topology_uid, bool for_stream) {
+    if (!lock_table_ || topology_uid.empty()) {
+        return;
+    }
+    std::lock_guard<std::mutex> lk(lock_table_->mutex);
+    auto it = lock_table_->entries.find(topology_uid);
+    if (it == lock_table_->entries.end()) {
+        return;
+    }
+    if (for_stream) {
+        it->second.streaming = false;
+    } else {
+        it->second.recording = false;
+    }
+    if (!it->second.streaming && !it->second.recording) {
+        if (it->second.lock) {
+            it->second.lock->release();
+        }
+        lock_table_->entries.erase(it);
+    }
+}
 
 std::string EgoSdk::sdkPackageVersion() const {
 #ifdef ROBOPARTY_EGO_SDK_PACKAGE_VERSION
@@ -476,14 +606,24 @@ Status EgoSdk::startRecording(const std::string& topology_uid, StorageLocation d
     if (!backend_) {
         return Status::failure(ErrorCode::BackendUnavailable, "No SDK backend configured");
     }
-    return backend_->startRecording(topology_uid, dest);
+    const Status lock_st = acquireUsageLock(topology_uid, /*for_stream=*/false, "ego-sdk-record");
+    if (!lock_st.ok()) {
+        return lock_st;
+    }
+    const Status st = backend_->startRecording(topology_uid, dest);
+    if (!st.ok()) {
+        releaseUsageLock(topology_uid, /*for_stream=*/false);
+    }
+    return st;
 }
 
 Status EgoSdk::stopRecording(const std::string& topology_uid) {
     if (!backend_) {
         return Status::failure(ErrorCode::BackendUnavailable, "No SDK backend configured");
     }
-    return backend_->stopRecording(topology_uid);
+    const Status st = backend_->stopRecording(topology_uid);
+    releaseUsageLock(topology_uid, /*for_stream=*/false);
+    return st;
 }
 
 Result<TfCardStatus> EgoSdk::queryTfCard(const std::string& topology_uid) {
@@ -512,7 +652,11 @@ TfCardComplianceResult EgoSdk::evaluateTfCardCompliance(const TfCardStatus& stat
         res.compliant = false;
         res.reasons.push_back("Unsupported TF card filesystem '" + status.filesystem + "' (required: exfat)");
     }
-    if (status.write_speed_measured && status.sustained_write_mbps < policy.min_sustained_write_mbps) {
+    if (!status.write_speed_measured) {
+        res.reasons.push_back(
+            "Warning (SDK limitation): OrbbecSDK v2.9.0 OBTFCardCapacity does not expose TF filesystem type "
+            "or sustained write speed; exFAT format and >=50 MB/s write speed are unverified");
+    } else if (status.sustained_write_mbps < policy.min_sustained_write_mbps) {
         res.compliant = false;
         std::ostringstream oss;
         oss << std::fixed << std::setprecision(1)
@@ -649,9 +793,15 @@ Result<RecordingConfig> EgoSdk::applyRecordingConfig(const std::string& topology
         return readback_res;
     }
     if (!configsEqual(merged, readback_res.value)) {
-        return Result<RecordingConfig>::failure(
-            ErrorCode::ConfigReadbackMismatch,
-            "Device recording config readback did not match written parameters");
+        const std::string diff = describeConfigMismatch(merged, readback_res.value);
+        std::string msg = "Device recording config readback did not match written parameters";
+        if (!diff.empty()) {
+            msg += ": " + diff;
+        }
+        if (!readback_res.message.empty()) {
+            msg += " [" + readback_res.message + "]";
+        }
+        return Result<RecordingConfig>::failure(ErrorCode::ConfigReadbackMismatch, msg);
     }
     return Result<RecordingConfig>::success(readback_res.value);
 }
@@ -669,13 +819,17 @@ Status EgoSdk::startStreams(const std::string& topology_uid,
     if (!backend_) {
         return Status::failure(ErrorCode::BackendUnavailable, "No SDK backend configured");
     }
+    const Status lock_st = acquireUsageLock(topology_uid, /*for_stream=*/true, "ego-sdk-stream");
+    if (!lock_st.ok()) {
+        return lock_st;
+    }
     {
         std::lock_guard<std::mutex> lock(stats_mutex_);
         stream_stats_.clear();
     }
 
     auto trackers = std::make_shared<std::unordered_map<int, StreamTrackerEntry>>();
-    return backend_->startStreams(
+    const Status st = backend_->startStreams(
         topology_uid,
         cfg,
         [this, trackers, consumer_cb = std::move(consumer_cb)](const FrameView& frame) {
@@ -718,13 +872,19 @@ Status EgoSdk::startStreams(const std::string& topology_uid,
                 consumer_cb(frame);
             }
         });
+    if (!st.ok()) {
+        releaseUsageLock(topology_uid, /*for_stream=*/true);
+    }
+    return st;
 }
 
 Status EgoSdk::stopStreams(const std::string& topology_uid) {
     if (!backend_) {
         return Status::failure(ErrorCode::BackendUnavailable, "No SDK backend configured");
     }
-    return backend_->stopStreams(topology_uid);
+    const Status st = backend_->stopStreams(topology_uid);
+    releaseUsageLock(topology_uid, /*for_stream=*/true);
+    return st;
 }
 
 StreamStats EgoSdk::getStreamStats(StreamType type) const {

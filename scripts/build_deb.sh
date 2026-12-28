@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (C) 2026 duanleedu
+# Copyright (C) 2026 wentywenty
 # Stage 4 CI & local ARM64 Debian single-package builder (RL-03 / RL-08 / RL-09 / RL-24 / RL-26).
 set -euo pipefail
 

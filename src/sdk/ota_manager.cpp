@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0
+// Copyright (C) 2026 duanleedu
+// Copyright (C) 2026 wentywenty
+
 #include "roboparty/ego/ota_manager.hpp"
 #include "roboparty/ego/json_util.hpp"
 
@@ -521,8 +525,15 @@ Status ExclusiveDeviceLock::acquire(const std::string& state_dir,
 #else
     const int fd = ::open(lock_path_.c_str(), O_CREAT | O_RDWR, 0666);
     if (fd < 0) {
+        const int err = errno;
+        if (err == EACCES || err == EPERM) {
+            return Status::failure(
+                ErrorCode::PermissionDenied,
+                "Permission denied opening lock file '" + lock_path_ + "': " + std::strerror(err) +
+                    " (check multi-user file ownership/permissions under " + state_dir + ")");
+        }
         return Status::failure(ErrorCode::IoError,
-                               "Failed to open lock file '" + lock_path_ + "': " + std::strerror(errno));
+                               "Failed to open lock file '" + lock_path_ + "': " + std::strerror(err));
     }
     if (::fchmod(fd, 0666) != 0) {
         // Best-effort: may return EPERM if an existing lockfile is owned by another user.
@@ -686,6 +697,7 @@ OtaResult OtaManager::execute(const OtaRequest& req, OtaProgressCallback progres
         return res;
     }
 
+    std::string state_warning;
     auto state_res = sdk_.queryState(dev.uid);
     if (state_res.ok()) {
         if (state_res.value.in_recovery_mode ||
@@ -699,12 +711,35 @@ OtaResult OtaManager::execute(const OtaRequest& req, OtaProgressCallback progres
             emitStage(OtaStage::Prepare, 100, "failed", res.message);
             return res;
         }
+        if (!res.recovery_mode_used && state_res.value.work_state == EgoWorkState::Unknown) {
+            state_warning = state_res.message.empty()
+                                ? "HID state probe returned unknown; unable to confirm idle state"
+                                : state_res.message;
+        }
+    } else if (!res.recovery_mode_used) {
+        state_warning = "HID state query failed (" + toString(state_res.code) + "): " + state_res.message;
     }
 
-    emitStage(OtaStage::Prepare, 100, "ok",
-              res.recovery_mode_used
-                  ? "Pre-flight check passed (recovery mode yellow-LED device ready for re-flash)"
-                  : "Pre-flight check and exclusive lock passed");
+    auto logOtaWithWarning = [&](const std::string& image_md5) {
+        const Status log_st = appendAndRotateOtaLog(req.state_dir, res, req.image_path, image_md5);
+        if (!log_st.ok()) {
+            const std::string warn = "Warning: failed to persist ota.log: " + log_st.message;
+            emitStage(OtaStage::Reboot, 100, "warning", warn);
+            if (!res.message.empty()) {
+                res.message += "; ";
+            }
+            res.message += warn;
+        }
+    };
+
+    std::string prepare_detail =
+        res.recovery_mode_used
+            ? "Pre-flight check passed (recovery mode yellow-LED device ready for re-flash)"
+            : "Pre-flight check and exclusive lock passed";
+    if (!state_warning.empty()) {
+        prepare_detail += " [warning: " + state_warning + "]";
+    }
+    emitStage(OtaStage::Prepare, 100, "ok", prepare_detail);
 
     // Stage 5: Dry-run short-circuit (RL-30: complete validation without writing flash).
     if (req.dry_run) {
@@ -715,7 +750,7 @@ OtaResult OtaManager::execute(const OtaRequest& req, OtaProgressCallback progres
         res.code = ErrorCode::Ok;
         res.post_firmware = res.pre_firmware;
         res.message = "OTA dry-run succeeded (image, model, version, and exclusive lock verified)";
-        appendAndRotateOtaLog(req.state_dir, res, req.image_path, img.md5_hex);
+        logOtaWithWarning(img.md5_hex);
         return res;
     }
 
@@ -725,7 +760,7 @@ OtaResult OtaManager::execute(const OtaRequest& req, OtaProgressCallback progres
         res.code = ErrorCode::BackendUnavailable;
         res.message = "No SDK backend available for OTA flash";
         emitStage(OtaStage::Transfer, 0, "failed", res.message);
-        appendAndRotateOtaLog(req.state_dir, res, req.image_path, img.md5_hex);
+        logOtaWithWarning(img.md5_hex);
         return res;
     }
 
@@ -749,13 +784,13 @@ OtaResult OtaManager::execute(const OtaRequest& req, OtaProgressCallback progres
         res.message = res.recovery_mode_used
                           ? "Recovery mode re-flash completed successfully"
                           : "OTA firmware upgrade completed successfully";
-        appendAndRotateOtaLog(req.state_dir, res, req.image_path, img.md5_hex);
+        logOtaWithWarning(img.md5_hex);
         return res;
     }
 
     // Failure path: attempt automatic rollback to previous firmware (RL-18 / REQ-EGO-SW-OTA-03).
     res.code = flash_status.code;
-    res.message = flash_status.message;
+    res.message = "Flash failed [" + toString(flash_status.code) + "]: " + flash_status.message;
     if (!res.recovery_mode_used && !res.pre_firmware.empty()) {
         const Status rb_status = backend->rollbackFirmware(dev.uid, res.pre_firmware);
         if (rb_status.ok()) {
@@ -769,7 +804,7 @@ OtaResult OtaManager::execute(const OtaRequest& req, OtaProgressCallback progres
         }
     }
 
-    appendAndRotateOtaLog(req.state_dir, res, req.image_path, img.md5_hex);
+    logOtaWithWarning(img.md5_hex);
     return res;
 }
 
@@ -810,43 +845,80 @@ Status OtaManager::appendAndRotateOtaLog(const std::string& state_dir,
     }
 
     const std::filesystem::path log_path = dir / "ota.log";
-    const std::filesystem::path tmp_path = dir / "ota.log.tmp";
-    {
-        std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
-        if (!ofs.is_open()) {
-            return Status::failure(ErrorCode::IoError, "Cannot open OTA log for write: " + tmp_path.string());
-        }
-        for (const auto& line : lines) {
-            ofs << line << "\n";
-        }
-        ofs.flush();
-        if (!ofs.good()) {
-            return Status::failure(ErrorCode::IoError, "Failed flushing OTA log: " + tmp_path.string());
-        }
+#ifdef _WIN32
+    const std::string tmp_suffix = "." + std::to_string(GetCurrentProcessId()) + ".tmp";
+#else
+    const std::string tmp_suffix = "." + std::to_string(::getpid()) + ".tmp";
+#endif
+    const std::filesystem::path tmp_path = dir / ("ota.log" + tmp_suffix);
+
+    std::string serialized;
+    for (const auto& line : lines) {
+        serialized += line;
+        serialized.push_back('\n');
     }
 
-    std::filesystem::rename(tmp_path, log_path, ec);
-    if (ec) {
-        // Fallback overwrite on platforms where rename over existing file can fail.
-        std::filesystem::remove(log_path, ec);
-        ec.clear();
-        std::filesystem::rename(tmp_path, log_path, ec);
-        if (ec) {
-            return Status::failure(ErrorCode::IoError, "Failed rotating OTA log: " + ec.message());
-        }
-    }
+    auto setWorldWritable = [](const std::filesystem::path& p) {
 #ifndef _WIN32
-    {
         std::error_code perm_ec;
         std::filesystem::permissions(
-            log_path,
+            p,
             std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
                 std::filesystem::perms::group_read | std::filesystem::perms::group_write |
                 std::filesystem::perms::others_read | std::filesystem::perms::others_write,
             std::filesystem::perm_options::replace,
             perm_ec);
-    }
+#else
+        (void)p;
 #endif
+    };
+
+    bool rotated = false;
+    {
+        std::ofstream ofs(tmp_path, std::ios::binary | std::ios::trunc);
+        if (ofs.is_open()) {
+            ofs.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
+            ofs.flush();
+            if (ofs.good()) {
+                ofs.close();
+                setWorldWritable(tmp_path);
+                std::filesystem::rename(tmp_path, log_path, ec);
+                if (!ec) {
+                    rotated = true;
+                } else {
+                    std::error_code cleanup_ec;
+                    std::filesystem::remove(tmp_path, cleanup_ec);
+                }
+            } else {
+                ofs.close();
+                std::error_code cleanup_ec;
+                std::filesystem::remove(tmp_path, cleanup_ec);
+            }
+        }
+    }
+
+    if (!rotated) {
+        // P1.7: In sticky-bit (1777) /var/lib/ego, a non-owner user cannot rename/unlink an existing
+        // ota.log created by another user (e.g. root), but CAN truncate and overwrite it in place
+        // because ota.log is mode 0666.
+        std::ofstream ofs(log_path, std::ios::binary | std::ios::trunc);
+        if (!ofs.is_open()) {
+            return Status::failure(
+                (ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted)
+                    ? ErrorCode::PermissionDenied
+                    : ErrorCode::IoError,
+                "Failed writing OTA log '" + log_path.string() + "' (rename error: " +
+                    (ec ? ec.message() : std::string("none")) +
+                    "; in-place overwrite open also failed — check ownership/permissions under " + state_dir + ")");
+        }
+        ofs.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
+        ofs.flush();
+        if (!ofs.good()) {
+            return Status::failure(ErrorCode::IoError, "Failed flushing OTA log in place: " + log_path.string());
+        }
+    }
+
+    setWorldWritable(log_path);
     return Status::success();
 }
 

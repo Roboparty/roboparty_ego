@@ -1,3 +1,5 @@
+[中文版](README_cn.md) | [English](README.md)
+
 # Roboparty/roboparty_ego
 
 The `roboparty-ego` arm64 package contains the RPE1-2 SDK in
@@ -17,7 +19,7 @@ cmake --build build
 
 ## ARM64 Debian Packaging & Operations
 
-- Place the locked V1.0 vendor tarball into `thirdparty/ego-sdk/` and verify `thirdparty/ego-sdk/SHA256SUMS`.
+- Keep the locked V1.0 vendor tarball in `thirdparty/ego-sdk/` and verify `thirdparty/ego-sdk/SHA256SUMS` (following the vendoring policy of `Roboparty/rp1_deploy_wbc` `dexhand:src/capture_recorder/vendor/ego-sdk`).
 - Run `./scripts/build_deb.sh` on an `arm64` host.
 - The default output is `ci-debs/`. Install from the repository root:
 
@@ -27,6 +29,11 @@ sudo apt-get install "./ci-debs/roboparty-ego_${version}_arm64.deb"
 ego-cli version --json
 ```
 
-On a version tag, CI publishes the Noble package to GitHub Releases for
-Robo_OS APT sync only if `ALLOW_PUBLIC_SDK_REDIST=true` and the written
-approval reference `EGO_SW_04_APPROVAL_REF` is set.
+On a `v<version>` tag matching `debian/changelog`, CI verifies version consistency,
+runs security and compliance checks, builds the Ubuntu Noble `arm64` `.deb` package,
+uploads it as a workflow artifact, and publishes it through the standard GitHub Release flow.
+
+## License & Third-Party Software
+
+- This repository is licensed under the **GNU General Public License v3.0** (see [LICENSE](LICENSE)).
+- Bundled vendor SDK archive under [thirdparty/ego-sdk/](thirdparty/ego-sdk/README.md) originates from [OrbbecSDK_v2](https://github.com/orbbec/OrbbecSDK_v2) (Copyright (c) Orbbec Inc., MIT License). The vendor SDK remains governed by the license terms included in its archive; the project's GPL-3.0 license does not supersede vendor SDK terms.

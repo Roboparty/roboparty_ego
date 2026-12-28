@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (C) 2026 duanleedu
+# Copyright (C) 2026 wentywenty
 # Stage 2 CI gate: input-check (T04 / REQ-EGO-SW-ENUM-01 / REQ-EGO-SW-UDEV-01 / RL-08 / RL-11).
 # Verifies locked V1.0 vendor SDK tarball exists locally, matches SHA256SUMS, preserves
 # vendor structure (include/lib/bin/shared + OrbbecSDKConfig.xml/.cmake),

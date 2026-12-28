@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (C) 2026 duanleedu
+# Copyright (C) 2026 wentywenty
 # Idempotent postrm for roboparty-ego (RL-19 / RL-30).
 # Preserve /var/lib/ego.
 set -eu

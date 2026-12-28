@@ -3,6 +3,8 @@ name: Pull Request
 about: 提交代码变更 / Submit a code change
 ---
 
+> **⚠️ 严禁使用 AI 生成内容（包括代码、描述、评论），一经发现直接关闭 (AI-generated content is strictly prohibited and will be closed immediately)**
+
 - [ ] Bug fix 修复
 - [ ] New feature 新功能
 - [ ] Packaging 打包
@@ -23,6 +25,3 @@ about: 提交代码变更 / Submit a code change
 - [ ] ARM64 构建通过 / Build passes: `dpkg-buildpackage -us -uc -b`
 - [ ] 已检查安装 / Installation checked: `ego-cli version --json`
 - 测试环境与结果 / Environment and results:
-
-> ⚠️ **禁止使用 AI 生成 PR 描述。AI 生成的 PR 将被直接关闭。**
-> **Do not use AI to generate PR descriptions. AI-generated PRs will be closed immediately.**

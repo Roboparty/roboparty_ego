@@ -1,3 +1,12 @@
+roboparty-ego (2.9.0-5) stable; urgency=medium
+
+  * Build arm64 package on Ubuntu 20.04 baseline for Ubuntu 20.04/22.04/24.04 compatibility.
+  * Fix P0.5 streaming MCAP power-loss inspection, nested recording.status sync, and fsync durability.
+  * Fix P1.7 automatic EgoSdk stream/recording device lock and sticky-bit ota.log rotation.
+  * Complete repository compliance headers, Doxygen docs, and security checks.
+
+ -- RoboParty Software BU <sw@roboparty.ai>  Mon, 28 Dec 2026 13:30:00 +0800
+
 roboparty-ego (2.9.0-4) stable; urgency=medium
 
   * Use Ubuntu Lintian metadata on RoboOS ARM64 builders.

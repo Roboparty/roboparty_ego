@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0
+// Copyright (C) 2026 duanleedu
+// Copyright (C) 2026 wentywenty
+
 #include "roboparty/ego/mcap_meta.hpp"
 #include "roboparty/ego/json_util.hpp"
 
@@ -6,6 +10,11 @@
 #include <fstream>
 #include <sstream>
 #include <vector>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace roboparty::ego {
 
@@ -42,6 +51,21 @@ uint64_t readUint64LE(const uint8_t* ptr) {
     return val;
 }
 
+void fsyncPath(const std::filesystem::path& path) {
+#ifndef _WIN32
+    int fd = ::open(path.c_str(), O_WRONLY);
+    if (fd < 0) {
+        fd = ::open(path.c_str(), O_RDONLY);
+    }
+    if (fd >= 0) {
+        ::fsync(fd);
+        ::close(fd);
+    }
+#else
+    (void)path;
+#endif
+}
+
 Status writeTextFileFlushed(const std::filesystem::path& path, const std::string& content) {
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
     if (!ofs.is_open()) {
@@ -52,18 +76,24 @@ Status writeTextFileFlushed(const std::filesystem::path& path, const std::string
     if (!ofs.good()) {
         return Status::failure(ErrorCode::IoError, "Failed flushing file: " + path.string());
     }
+    ofs.close();
+    fsyncPath(path);
     return Status::success();
 }
 
-bool replaceJsonStringField(std::string& doc, const std::string& key, const std::string& new_val) {
+bool replaceJsonStringFieldInRange(std::string& doc,
+                                   size_t search_start,
+                                   size_t search_end,
+                                   const std::string& key,
+                                   const std::string& new_val) {
     const std::string needle = "\"" + key + "\":\"";
-    const size_t pos = doc.find(needle);
-    if (pos == std::string::npos) {
+    const size_t pos = doc.find(needle, search_start);
+    if (pos == std::string::npos || pos >= search_end) {
         return false;
     }
     const size_t val_start = pos + needle.size();
     size_t val_end = val_start;
-    while (val_end < doc.size()) {
+    while (val_end < doc.size() && val_end < search_end) {
         if (doc[val_end] == '\\' && val_end + 1 < doc.size()) {
             val_end += 2;
             continue;
@@ -73,12 +103,59 @@ bool replaceJsonStringField(std::string& doc, const std::string& key, const std:
         }
         ++val_end;
     }
-    if (val_end >= doc.size()) {
+    if (val_end >= doc.size() || val_end >= search_end) {
         return false;
     }
     const std::string escaped = json::escape(new_val);
     doc.replace(pos + key.size() + 3, (val_end - val_start) + 2, escaped);
     return true;
+}
+
+bool replaceJsonStringField(std::string& doc, const std::string& key, const std::string& new_val) {
+    return replaceJsonStringFieldInRange(doc, 0, doc.size(), key, new_val);
+}
+
+bool replaceJsonNestedStringField(std::string& doc,
+                                  const std::string& parent_key,
+                                  const std::string& child_key,
+                                  const std::string& new_val) {
+    const std::string obj_needle = "\"" + parent_key + "\":{";
+    const size_t obj_pos = doc.find(obj_needle);
+    if (obj_pos == std::string::npos) {
+        return false;
+    }
+    const size_t body_start = obj_pos + obj_needle.size();
+    size_t pos = body_start;
+    int depth = 1;
+    bool in_str = false;
+    while (pos < doc.size() && depth > 0) {
+        const char c = doc[pos];
+        if (in_str) {
+            if (c == '\\' && pos + 1 < doc.size()) {
+                pos += 2;
+                continue;
+            }
+            if (c == '"') {
+                in_str = false;
+            }
+        } else {
+            if (c == '"') {
+                in_str = true;
+            } else if (c == '{') {
+                ++depth;
+            } else if (c == '}') {
+                --depth;
+                if (depth == 0) {
+                    break;
+                }
+            }
+        }
+        ++pos;
+    }
+    if (depth != 0) {
+        return false;
+    }
+    return replaceJsonStringFieldInRange(doc, body_start, pos, child_key, new_val);
 }
 
 bool replaceJsonBoolField(std::string& doc, const std::string& key, bool new_val) {
@@ -216,6 +293,7 @@ Status McapMetaManager::beginSession(const std::string& session_dir, RecordingMe
             return Status::failure(ErrorCode::IoError, "Failed writing MCAP header: " + mcap_path.string());
         }
     }
+    fsyncPath(mcap_path);
 
     const std::filesystem::path meta_path = dir / "metadata.json";
     return writeTextFileFlushed(meta_path, serializeMetadataJson(meta) + "\n");
@@ -275,6 +353,7 @@ Status McapMetaManager::finalizeSession(const std::string& session_dir,
             return Status::failure(ErrorCode::IoError, "Failed finalizing MCAP file: " + mcap_path.string());
         }
     }
+    fsyncPath(mcap_path);
 
     meta.finished_at_utc = utcNowIso8601();
     meta.session_state = close_state.empty() ? std::string("clean_closed") : close_state;
@@ -303,41 +382,64 @@ McapMetaManager::InspectionResult McapMetaManager::inspectAndMarkPowerLoss(const
         res.detail = "MCAP file smaller than 8-byte header magic";
         return res;
     }
-    const size_t file_size = static_cast<size_t>(size_off);
+    const uint64_t file_size = static_cast<uint64_t>(size_off);
+
+    // P0.5: Streaming O(1)-memory header & record-length walk via seekg (safe for multi-GB MCAP files).
     ifs.seekg(0, std::ios::beg);
-    std::vector<uint8_t> bytes(file_size);
-    if (!ifs.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(file_size))) {
-        res.detail = "Failed reading MCAP file bytes";
+    uint8_t magic_buf[kMcapMagicSize] = {};
+    if (!ifs.read(reinterpret_cast<char*>(magic_buf), static_cast<std::streamsize>(kMcapMagicSize))) {
+        res.detail = "Failed reading MCAP v0 header magic";
         return res;
     }
 
-    res.has_valid_header = (std::memcmp(bytes.data(), kMcapMagic, kMcapMagicSize) == 0);
+    res.has_valid_header = (std::memcmp(magic_buf, kMcapMagic, kMcapMagicSize) == 0);
     if (!res.has_valid_header) {
         res.detail = "Invalid MCAP v0 header magic";
         return res;
     }
 
     // Walk length-prefixed records; tolerate truncated tail after power cut while counting complete records.
-    size_t offset = kMcapMagicSize;
+    uint64_t offset = kMcapMagicSize;
     bool truncated_tail = false;
     while (offset < file_size) {
-        if (file_size - offset == kMcapMagicSize &&
-            std::memcmp(bytes.data() + offset, kMcapMagic, kMcapMagicSize) == 0) {
-            res.has_valid_footer = true;
-            offset += kMcapMagicSize;
-            break;
-        }
-        if (file_size - offset < 9) {
+        const uint64_t remaining = file_size - offset;
+        if (remaining == kMcapMagicSize) {
+            uint8_t tail_magic[kMcapMagicSize] = {};
+            if (!ifs.read(reinterpret_cast<char*>(tail_magic), static_cast<std::streamsize>(kMcapMagicSize))) {
+                truncated_tail = true;
+                break;
+            }
+            if (std::memcmp(tail_magic, kMcapMagic, kMcapMagicSize) == 0) {
+                res.has_valid_footer = true;
+                offset += kMcapMagicSize;
+                break;
+            }
             truncated_tail = true;
             break;
         }
-        const uint64_t rec_len = readUint64LE(bytes.data() + offset + 1);
-        if (rec_len > file_size - (offset + 9)) {
+        if (remaining < 9) {
             truncated_tail = true;
             break;
         }
-        offset += 9 + static_cast<size_t>(rec_len);
+        uint8_t rec_hdr[9] = {};
+        if (!ifs.read(reinterpret_cast<char*>(rec_hdr), 9)) {
+            truncated_tail = true;
+            break;
+        }
+        const uint64_t rec_len = readUint64LE(rec_hdr + 1);
+        if (rec_len > remaining - 9) {
+            truncated_tail = true;
+            break;
+        }
+        offset += 9 + rec_len;
         ++res.readable_records;
+        if (rec_len > 0) {
+            ifs.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+            if (!ifs.good()) {
+                truncated_tail = true;
+                break;
+            }
+        }
     }
 
     res.readable = res.has_valid_header;
@@ -362,11 +464,14 @@ McapMetaManager::InspectionResult McapMetaManager::inspectAndMarkPowerLoss(const
         const std::string reason = truncated_tail
                                        ? "power_loss_truncated_tail_detected"
                                        : "power_loss_missing_footer_detected";
+        Status write_st = Status::success();
         if (meta_exists && !meta_text.empty()) {
             replaceJsonStringField(meta_text, "session_state", "unclean_shutdown");
             replaceJsonBoolField(meta_text, "unclean_shutdown", true);
             replaceJsonStringField(meta_text, "shutdown_reason", reason);
-            if (writeTextFileFlushed(meta_path, meta_text).ok()) {
+            replaceJsonNestedStringField(meta_text, "recording", "status", "unclean_shutdown");
+            write_st = writeTextFileFlushed(meta_path, meta_text);
+            if (write_st.ok()) {
                 res.marked_unclean_shutdown = true;
             }
         } else {
@@ -376,14 +481,20 @@ McapMetaManager::InspectionResult McapMetaManager::inspectAndMarkPowerLoss(const
             recovered.unclean_shutdown = true;
             recovered.shutdown_reason = reason;
             recovered.finished_at_utc = utcNowIso8601();
-            if (writeTextFileFlushed(meta_path, serializeMetadataJson(recovered) + "\n").ok()) {
+            write_st = writeTextFileFlushed(meta_path, serializeMetadataJson(recovered) + "\n");
+            if (write_st.ok()) {
                 res.marked_unclean_shutdown = true;
             }
         }
         std::ostringstream detail;
         detail << "Unclean shutdown detected (readable_records=" << res.readable_records
                << ", has_footer=" << (res.has_valid_footer ? "true" : "false")
-               << ", truncated_tail=" << (truncated_tail ? "true" : "false") << "); marked unclean_shutdown=true";
+               << ", truncated_tail=" << (truncated_tail ? "true" : "false") << ")";
+        if (res.marked_unclean_shutdown) {
+            detail << "; marked unclean_shutdown=true";
+        } else {
+            detail << "; ERROR: failed writing unclean_shutdown marker to metadata.json: " << write_st.message;
+        }
         res.detail = detail.str();
     } else {
         std::ostringstream detail;

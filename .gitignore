@@ -30,6 +30,11 @@
 *.changes
 *.dsc
 
-# Local signing keys
+# Local signing keys and sensitive credentials (never commit)
 roboparty-apt-keys/
 PRIVATE_DO_NOT_COMMIT.asc
+*.pem
+*.key
+.env
+.env.*
+*.token

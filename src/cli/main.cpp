@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0
+// Copyright (C) 2026 duanleedu
+// Copyright (C) 2026 wentywenty
+
 #include "roboparty/ego/ego_sdk.hpp"
 #include "roboparty/ego/json_util.hpp"
 #include "roboparty/ego/ota_manager.hpp"
@@ -30,6 +34,54 @@ std::string formatVidPid(uint16_t vid, uint16_t pid) {
     std::ostringstream oss;
     oss << std::hex << std::setfill('0') << std::setw(4) << vid << ":" << std::setw(4) << pid;
     return oss.str();
+}
+
+std::string formatHex64(uint64_t val) {
+    std::ostringstream oss;
+    oss << "0x" << std::hex << val;
+    return oss.str();
+}
+
+std::vector<std::string> decodeEgoErrorFlags(uint64_t flags) {
+    struct FlagEntry {
+        uint64_t mask;
+        const char* name;
+    };
+    static constexpr FlagEntry kFlags[] = {
+        {1ULL << 0, "unknown"},
+        {1ULL << 1, "internal"},
+        {1ULL << 2, "self_test"},
+        {1ULL << 3, "camera"},
+        {1ULL << 4, "imu"},
+        {1ULL << 5, "sync"},
+        {1ULL << 6, "mic"},
+        {kEgoErrStorageNotFound, "storage_not_found"},
+        {kEgoErrStorageReadOnly, "storage_read_only"},
+        {kEgoErrStorageLowSpace, "storage_low_space"},
+        {kEgoErrStorageFull, "storage_full"},
+        {kEgoErrStorageWrite, "storage_write"},
+        {kEgoErrFileSave, "file_save"},
+        {kEgoErrPower, "power"},
+        {kEgoErrOverTemp, "over_temp_protection"},
+        {1ULL << 15, "wifi_config"},
+        {1ULL << 16, "wifi_disconnected"},
+        {1ULL << 17, "ble_disconnected"},
+        {kEgoErrFwUpgrade, "fw_upgrade"},
+        {kEgoErrRecordAborted, "record_aborted"},
+    };
+    std::vector<std::string> names;
+    uint64_t known_mask = 0;
+    for (const auto& entry : kFlags) {
+        known_mask |= entry.mask;
+        if ((flags & entry.mask) != 0) {
+            names.emplace_back(entry.name);
+        }
+    }
+    const uint64_t unknown_bits = flags & ~known_mask;
+    if (unknown_bits != 0) {
+        names.push_back("unmapped_bits(" + formatHex64(unknown_bits) + ")");
+    }
+    return names;
 }
 
 void logVersionToJournald(const std::string& sdk_ver,
@@ -520,6 +572,9 @@ int cmdDiag(EgoSdk& sdk, const std::vector<std::string>& args) {
     std::string usb_speed_str = "unavailable";
     std::string work_state_str = "unknown";
     std::string led_state_str = "unknown";
+    uint64_t state_error_flags = kEgoErrNone;
+    std::vector<std::string> state_error_names;
+    std::string state_note;
     TfCardStatus tf_status{};
     TfCardComplianceResult tf_comp{};
     bool tf_checked = false;
@@ -546,9 +601,20 @@ int cmdDiag(EgoSdk& sdk, const std::vector<std::string>& args) {
         if (st_res.ok()) {
             work_state_str = toString(st_res.value.work_state);
             led_state_str = toString(st_res.value.ledState());
+            state_error_flags = st_res.value.error_flags;
+            state_error_names = decodeEgoErrorFlags(state_error_flags);
+            state_note = st_res.message;
+            if (st_res.value.work_state == EgoWorkState::Fault) {
+                fault_class = "device_fault";
+                exit_err = ErrorCode::UnknownError;
+            }
         } else if (dev.in_recovery_mode) {
             work_state_str = toString(EgoWorkState::RecoveryMode);
             led_state_str = toString(EgoLedState::RecoveryYellow);
+        } else {
+            state_note = "State query failed [" + toString(st_res.code) + "]: " + st_res.message;
+            fault_class = toString(st_res.code);
+            exit_err = st_res.code;
         }
 
         if (!dev.in_recovery_mode) {
@@ -558,12 +624,18 @@ int cmdDiag(EgoSdk& sdk, const std::vector<std::string>& args) {
                 tf_status = tf_res.value;
                 tf_comp = sdk.evaluateTfCardCompliance(tf_status);
                 if (!tf_comp.compliant) {
-                    fault_class = "tf_card_non_compliant";
-                    exit_err = ErrorCode::TfCardNonCompliant;
+                    if (exit_err == ErrorCode::Ok) {
+                        fault_class = "tf_card_non_compliant";
+                        exit_err = ErrorCode::TfCardNonCompliant;
+                    }
                 } else if (tf_comp.requires_safe_stop) {
-                    fault_class = "tf_card_low_space";
-                    exit_err = ErrorCode::TfCardLowSpace;
+                    if (exit_err == ErrorCode::Ok) {
+                        fault_class = "tf_card_low_space";
+                        exit_err = ErrorCode::TfCardLowSpace;
+                    }
                 }
+            } else {
+                tf_comp.reasons.push_back("TF card query failed [" + toString(tf_res.code) + "]: " + tf_res.message);
             }
         }
     }
@@ -583,6 +655,11 @@ int cmdDiag(EgoSdk& sdk, const std::vector<std::string>& args) {
                 .fieldBool("accessible", d.accessible)
                 .fieldBool("in_recovery_mode", d.in_recovery_mode);
             devs_arr.addRaw(dobj.build());
+        }
+
+        json::ArrayBuilder err_flags_arr;
+        for (const auto& name : state_error_names) {
+            err_flags_arr.addString(name);
         }
 
         json::ArrayBuilder tf_reasons;
@@ -613,6 +690,9 @@ int cmdDiag(EgoSdk& sdk, const std::vector<std::string>& args) {
             .field("usb_speed", usb_speed_str)
             .field("work_state", work_state_str)
             .field("led_state", led_state_str)
+            .field("error_flags_hex", formatHex64(state_error_flags))
+            .fieldRaw("error_flags", err_flags_arr.build())
+            .field("state_note", state_note)
             .fieldRaw("tf_card", tf_obj.build())
             .fieldRaw("devices", devs_arr.build());
         std::cout << root.build() << "\n";
@@ -626,7 +706,20 @@ int cmdDiag(EgoSdk& sdk, const std::vector<std::string>& args) {
                   << "usb_speed: " << usb_speed_str << "\n"
                   << "work_state: " << work_state_str << "\n"
                   << "led_state: " << led_state_str << "\n"
-                  << "tf_card_compliant: " << (tf_checked ? (tf_comp.compliant ? "yes" : "no") : "unchecked") << "\n";
+                  << "error_flags: " << formatHex64(state_error_flags);
+        if (!state_error_names.empty()) {
+            std::cout << " [";
+            for (size_t i = 0; i < state_error_names.size(); ++i) {
+                if (i > 0) std::cout << ", ";
+                std::cout << state_error_names[i];
+            }
+            std::cout << "]";
+        }
+        std::cout << "\n";
+        if (!state_note.empty()) {
+            std::cout << "state_note: " << state_note << "\n";
+        }
+        std::cout << "tf_card_compliant: " << (tf_checked ? (tf_comp.compliant ? "yes" : "no") : "unchecked") << "\n";
         for (const auto& r : tf_comp.reasons) {
             std::cout << "  tf_note: " << r << "\n";
         }

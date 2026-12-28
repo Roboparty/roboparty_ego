@@ -1,8 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0
+// Copyright (C) 2026 duanleedu
+// Copyright (C) 2026 wentywenty
+
 #include "roboparty/ego/sdk_backend.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -262,18 +267,94 @@ public:
             report.storage_free_bytes = raw.storage_free_bytes;
             report.recording_duration_ms = raw.recording_duration_ms;
             report.recording_duration_valid = raw.recording_duration_valid;
-            return Result<EgoStateReport>::success(report);
-#else
-            // OrbbecSDK v2.9.0 delivers OBEgoStateReport via ob::Device::setEgoStateCallback().
             {
                 std::lock_guard<std::mutex> lk(state_cache_mutex_);
+                cached_ego_states_[topology_uid] = report;
+            }
+            return Result<EgoStateReport>::success(report);
+#else
+            // OrbbecSDK v2.9.0 delivers OBEgoStateReport asynchronously via ob::Device::setEgoStateCallback().
+            // P0.2: Never fabricate EgoWorkState::Ready when unsubscribed; probe HID state transiently
+            // and fall back to EgoWorkState::Unknown if no HID state report arrives within timeout.
+            constexpr auto kStateProbeTimeout = std::chrono::milliseconds(400);
+            const bool has_active_sub = (v290_state_holders_.find(topology_uid) != v290_state_holders_.end());
+            if (has_active_sub) {
+                std::unique_lock<std::mutex> lk(state_cache_mutex_);
                 auto cached = cached_ego_states_.find(topology_uid);
                 if (cached != cached_ego_states_.end()) {
                     return Result<EgoStateReport>::success(cached->second);
                 }
+                if (state_cache_cv_.wait_for(lk, kStateProbeTimeout, [&]() {
+                        return cached_ego_states_.find(topology_uid) != cached_ego_states_.end();
+                    })) {
+                    return Result<EgoStateReport>::success(cached_ego_states_[topology_uid]);
+                }
+                report.work_state = EgoWorkState::Unknown;
+                return Result<EgoStateReport>::success(
+                    report,
+                    "Timed out (400ms) waiting for HID OBEgoStateReport on active subscription; work_state is unknown");
             }
-            report.work_state = EgoWorkState::Ready;
-            return Result<EgoStateReport>::success(report);
+
+            struct TransientProbe {
+                std::mutex mtx;
+                std::condition_variable cv;
+                bool received = false;
+                EgoStateReport report;
+            };
+            auto probe = std::make_shared<TransientProbe>();
+
+            struct ClearCallbackGuard {
+                std::shared_ptr<ob::Device> device;
+                bool active = false;
+                ~ClearCallbackGuard() {
+                    if (active && device) {
+                        try {
+                            device->clearEgoStateCallback();
+                        } catch (...) {
+                        }
+                    }
+                }
+            } clear_guard{dev, false};
+
+            dev->setEgoStateCallback([probe](const OBEgoStateReport& raw) {
+                EgoStateReport snap;
+                snap.protocol_version = raw.protocol_version;
+                snap.sequence = raw.sequence;
+                snap.work_state = static_cast<EgoWorkState>(static_cast<int>(raw.work_state));
+                snap.state_flags = raw.state_flags;
+                snap.error_flags = raw.error_flags;
+                snap.storage_free_bytes = raw.storage_free_bytes;
+                {
+                    std::lock_guard<std::mutex> lk(probe->mtx);
+                    probe->report = snap;
+                    probe->received = true;
+                }
+                probe->cv.notify_one();
+            });
+            clear_guard.active = true;
+
+            bool got_report = false;
+            EgoStateReport probed_report;
+            {
+                std::unique_lock<std::mutex> lk(probe->mtx);
+                got_report = probe->cv.wait_for(lk, kStateProbeTimeout, [&]() { return probe->received; });
+                if (got_report) {
+                    probed_report = probe->report;
+                }
+            }
+
+            if (got_report) {
+                {
+                    std::lock_guard<std::mutex> lk(state_cache_mutex_);
+                    cached_ego_states_[topology_uid] = probed_report;
+                }
+                return Result<EgoStateReport>::success(probed_report);
+            }
+
+            report.work_state = EgoWorkState::Unknown;
+            return Result<EgoStateReport>::success(
+                report,
+                "Timed out (400ms) waiting for HID OBEgoStateReport from OrbbecSDK v2.9.0; work_state is unknown");
 #endif
         } catch (const std::exception& ex) {
             return Result<EgoStateReport>::failure(classifyObError(ex), ex.what());
@@ -308,6 +389,7 @@ public:
                     std::lock_guard<std::mutex> lk(state_cache_mutex_);
                     cached_ego_states_[topology_uid] = report;
                 }
+                state_cache_cv_.notify_all();
                 cb(report);
             });
             daq_state_holders_[topology_uid] = daq;
@@ -331,6 +413,7 @@ public:
                     std::lock_guard<std::mutex> lk(state_cache_mutex_);
                     cached_ego_states_[topology_uid] = report;
                 }
+                state_cache_cv_.notify_all();
                 cb(report);
             });
             v290_state_holders_[topology_uid] = dev;
@@ -364,9 +447,33 @@ public:
             st.free_bytes = cap.remainCapacity > 0.0f ? static_cast<uint64_t>(cap.remainCapacity * kGiB) : 0;
             st.is_micro_sdxc = st.inserted && (st.total_bytes >= 32ULL * 1024ULL * 1024ULL * 1024ULL);
             st.filesystem = st.inserted ? "exfat" : "";
-            // OBTFCardCapacity only reports status/total/remain; write speed is not exposed by v2.9.0.
+            // OBTFCardCapacity only reports status/total/remain; filesystem & write speed are not exposed by v2.9.0.
             st.write_speed_measured = false;
-            return Result<TfCardStatus>::success(st);
+
+            // Surface any firmware storage error bits observed in the latest HID OBEgoStateReport (P1.6).
+            {
+                std::lock_guard<std::mutex> lk(state_cache_mutex_);
+                auto cached = cached_ego_states_.find(topology_uid);
+                if (cached != cached_ego_states_.end()) {
+                    const uint64_t errs = cached->second.error_flags;
+                    if ((errs & kEgoErrStorageNotFound) != 0) {
+                        st.inserted = false;
+                        st.filesystem.clear();
+                    }
+                    if ((errs & kEgoErrStorageReadOnly) != 0) {
+                        st.read_only = true;
+                    }
+                    if ((errs & (kEgoErrStorageWrite | kEgoErrFileSave)) != 0) {
+                        st.write_error = true;
+                    }
+                    if ((errs & kEgoErrStorageFull) != 0) {
+                        st.free_bytes = 0;
+                    }
+                }
+            }
+            return Result<TfCardStatus>::success(
+                st,
+                "OrbbecSDK v2.9.0 OBTFCardCapacity does not expose TF filesystem type or sustained write speed");
         } catch (const std::exception& ex) {
             return Result<TfCardStatus>::failure(classifyObError(ex), ex.what());
         }
@@ -381,9 +488,12 @@ public:
                                                         "Device not found: " + topology_uid);
             }
             RecordingConfig cfg;
+            std::vector<std::string> warnings;
             if (dev->isPropertySupported(OB_PROP_RECORDING_DESTINATION_INT, OB_PERMISSION_READ)) {
                 const int32_t dest = dev->getIntProperty(OB_PROP_RECORDING_DESTINATION_INT);
                 cfg.storage_location = (dest == 1) ? StorageLocation::Host : StorageLocation::SdCard;
+            } else {
+                warnings.push_back("OB_PROP_RECORDING_DESTINATION_INT unreadable");
             }
             // OrbbecSDK v2.9.0 caches OB_PROP_RECORDING_DESTINATION_INT per ob::Device handle;
             // preserve the last committed destination for this topology_uid across transient opens.
@@ -400,32 +510,44 @@ public:
             if (dev->isPropertySupported(OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT, OB_PERMISSION_READ)) {
                 cfg.split_duration_min =
                     static_cast<uint32_t>(dev->getIntProperty(OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT));
+            } else {
+                warnings.push_back("OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT unreadable");
             }
 #ifdef ROBOPARTY_EGO_HAS_DATA_ACQUISITION_API
             auto daq = ob::DataAcquisitionDevice::fromDevice(dev);
             if (dev->isPropertySupported(OB_STRUCT_FW_RECORDING_DIRECTORY, OB_PERMISSION_READ)) {
                 try {
                     cfg.recording_directory = daq->getFwRecordingDirectory();
-                } catch (...) {
+                } catch (const std::exception& dir_ex) {
                     // Device returns errorCode 8 (SD card not detected) when no TF card is inserted.
+                    warnings.push_back(std::string("getFwRecordingDirectory failed: ") + dir_ex.what());
                 }
             }
             if (dev->isPropertySupported(OB_STRUCT_FW_RECORDING_FILE_NAME, OB_PERMISSION_READ)) {
                 try {
                     cfg.recording_filename = daq->getFwRecordingFileName();
-                } catch (...) {
+                } catch (const std::exception& fn_ex) {
+                    warnings.push_back(std::string("getFwRecordingFileName failed: ") + fn_ex.what());
                 }
             }
 #else
             if (dev->isPropertySupported(OB_STRUCT_FW_RECORDING_DIRECTORY, OB_PERMISSION_READ)) {
                 try {
                     cfg.recording_directory = dev->getFwRecordingDirectory();
-                } catch (...) {
+                } catch (const std::exception& dir_ex) {
                     // Device returns errorCode 8 (SD card not detected) when no TF card is inserted.
+                    warnings.push_back(std::string("getFwRecordingDirectory failed: ") + dir_ex.what());
                 }
             }
 #endif
-            return Result<RecordingConfig>::success(cfg);
+            std::string note;
+            for (size_t i = 0; i < warnings.size(); ++i) {
+                if (i > 0) {
+                    note += "; ";
+                }
+                note += warnings[i];
+            }
+            return Result<RecordingConfig>::success(cfg, note);
         } catch (const std::exception& ex) {
             return Result<RecordingConfig>::failure(classifyObError(ex), ex.what());
         }
@@ -438,34 +560,78 @@ public:
             if (!dev) {
                 return Status::failure(ErrorCode::DeviceNotFound, "Device not found: " + topology_uid);
             }
+
+            // P0.3: Surface unsupported firmware properties explicitly instead of silently dropping
+            // them and failing later with an opaque readback mismatch.
+            const RecordingConfig defaults;
+            std::vector<std::string> unsupported_fields;
+            if (cfg.video_width != defaults.video_width) unsupported_fields.push_back("video_width");
+            if (cfg.video_height != defaults.video_height) unsupported_fields.push_back("video_height");
+            if (cfg.video_fps != defaults.video_fps) unsupported_fields.push_back("video_fps");
+            if (cfg.imu_sample_rate_hz != defaults.imu_sample_rate_hz) unsupported_fields.push_back("imu_sample_rate_hz");
+            if (cfg.audio_enabled != defaults.audio_enabled) unsupported_fields.push_back("audio_enabled");
+#ifndef ROBOPARTY_EGO_HAS_DATA_ACQUISITION_API
+            if (cfg.container_format != defaults.container_format) unsupported_fields.push_back("container_format");
+            if (!cfg.recording_filename.empty()) unsupported_fields.push_back("recording_filename");
+#endif
+            if (!unsupported_fields.empty()) {
+                std::ostringstream oss;
+                oss << "OrbbecSDK v2.9.0 does not expose firmware recording config properties for: ";
+                for (size_t i = 0; i < unsupported_fields.size(); ++i) {
+                    if (i > 0) oss << ", ";
+                    oss << unsupported_fields[i];
+                }
+                oss << " (SDK limitation: only storage_location, split_duration_min, and recording_directory are writable)";
+                return Status::failure(ErrorCode::ProtocolUnsupported, oss.str());
+            }
+
             if (dev->isPropertySupported(OB_PROP_RECORDING_DESTINATION_INT, OB_PERMISSION_WRITE)) {
                 dev->setIntProperty(OB_PROP_RECORDING_DESTINATION_INT,
                                     cfg.storage_location == StorageLocation::Host ? 1 : 0);
                 last_storage_dest_[topology_uid] = cfg.storage_location;
+            } else {
+                return Status::failure(ErrorCode::ProtocolUnsupported,
+                                       "OrbbecSDK/firmware does not support writing OB_PROP_RECORDING_DESTINATION_INT");
             }
 #ifdef ROBOPARTY_EGO_HAS_DATA_ACQUISITION_API
             if (dev->isPropertySupported(OB_PROP_FW_RECORDING_FORMAT_INT, OB_PERMISSION_WRITE)) {
                 dev->setIntProperty(OB_PROP_FW_RECORDING_FORMAT_INT,
                                     cfg.container_format == ContainerFormat::Mp4 ? 1 : 0);
+            } else if (cfg.container_format != defaults.container_format) {
+                return Status::failure(ErrorCode::ProtocolUnsupported,
+                                       "OrbbecSDK/firmware does not support writing OB_PROP_FW_RECORDING_FORMAT_INT");
             }
 #endif
             if (dev->isPropertySupported(OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT, OB_PERMISSION_WRITE)) {
                 dev->setIntProperty(OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT,
                                     static_cast<int32_t>(cfg.split_duration_min));
+            } else {
+                return Status::failure(
+                    ErrorCode::ProtocolUnsupported,
+                    "OrbbecSDK/firmware does not support writing OB_PROP_FW_RECORDING_FILE_SPLIT_DURATION_MIN_INT");
             }
 #ifdef ROBOPARTY_EGO_HAS_DATA_ACQUISITION_API
             auto daq = ob::DataAcquisitionDevice::fromDevice(dev);
-            if (!cfg.recording_directory.empty() &&
-                dev->isPropertySupported(OB_STRUCT_FW_RECORDING_DIRECTORY, OB_PERMISSION_WRITE)) {
+            if (!cfg.recording_directory.empty()) {
+                if (!dev->isPropertySupported(OB_STRUCT_FW_RECORDING_DIRECTORY, OB_PERMISSION_WRITE)) {
+                    return Status::failure(ErrorCode::ProtocolUnsupported,
+                                           "OrbbecSDK/firmware does not support writing OB_STRUCT_FW_RECORDING_DIRECTORY");
+                }
                 daq->setFwRecordingDirectory(cfg.recording_directory);
             }
-            if (!cfg.recording_filename.empty() &&
-                dev->isPropertySupported(OB_STRUCT_FW_RECORDING_FILE_NAME, OB_PERMISSION_WRITE)) {
+            if (!cfg.recording_filename.empty()) {
+                if (!dev->isPropertySupported(OB_STRUCT_FW_RECORDING_FILE_NAME, OB_PERMISSION_WRITE)) {
+                    return Status::failure(ErrorCode::ProtocolUnsupported,
+                                           "OrbbecSDK/firmware does not support writing OB_STRUCT_FW_RECORDING_FILE_NAME");
+                }
                 daq->setFwRecordingFileName(cfg.recording_filename);
             }
 #else
-            if (!cfg.recording_directory.empty() &&
-                dev->isPropertySupported(OB_STRUCT_FW_RECORDING_DIRECTORY, OB_PERMISSION_WRITE)) {
+            if (!cfg.recording_directory.empty()) {
+                if (!dev->isPropertySupported(OB_STRUCT_FW_RECORDING_DIRECTORY, OB_PERMISSION_WRITE)) {
+                    return Status::failure(ErrorCode::ProtocolUnsupported,
+                                           "OrbbecSDK/firmware does not support writing OB_STRUCT_FW_RECORDING_DIRECTORY");
+                }
                 dev->setFwRecordingDirectory(cfg.recording_directory);
             }
 #endif
@@ -720,7 +886,10 @@ public:
                     if (boot_n > 1 || normal_n > 1 || (boot_n > 0 && normal_n > 0)) {
                         return Status::failure(
                             ErrorCode::OtaStagePrepareFailed,
-                            "Multiple or mixed EGO devices detected during EgoBoot switch; connect only target device");
+                            "Multiple or mixed EGO devices detected during EgoBoot switch (boot=" +
+                                std::to_string(boot_n) + ", normal=" + std::to_string(normal_n) +
+                                "); OrbbecSDK EgoBoot (1b20:0300/0301) cannot disambiguate multiple EGO devices — "
+                                "connect only the target device");
                     }
                     if (boot_n == 1) {
                         try {
@@ -854,16 +1023,56 @@ public:
     }
 
     Status rollbackFirmware(const std::string& topology_uid,
-                            const std::string& /*previous_version*/) override {
+                            const std::string& previous_version) override {
         std::lock_guard<std::mutex> lock(mutex_);
         try {
             auto dev = openDeviceByUidLocked(topology_uid);
             if (!dev) {
-                return Status::failure(ErrorCode::DeviceNotFound, "Device not found: " + topology_uid);
+                // P0.4: After entering EgoBoot (1b20:0300/0301), the normal-mode UID is gone.
+                // Detect if the device is currently stranded in recovery mode and report clearly.
+                bool recovery_present = false;
+                if (context_) {
+                    auto dev_list = context_->queryDeviceList();
+                    const uint32_t count = dev_list ? dev_list->getCount() : 0;
+                    for (uint32_t i = 0; i < count; ++i) {
+                        const DeviceKind kind = classifyUsbIds(
+                            static_cast<uint16_t>(dev_list->getVid(i)),
+                            static_cast<uint16_t>(dev_list->getPid(i)));
+                        if (isRecoveryKind(kind)) {
+                            recovery_present = true;
+                            break;
+                        }
+                    }
+                }
+                if (recovery_present) {
+                    return Status::failure(
+                        ErrorCode::OtaRollbackFailed,
+                        "Device is in EgoBoot recovery mode (1b20:0300/0301, yellow LED) after original UID '" +
+                            topology_uid + "' disconnected; OrbbecSDK v2.9.0 / single-slot firmware does not support "
+                            "automatic rollback to '" + previous_version +
+                            "' — recover by re-flashing a known-good .bin via 'ego-cli ota --image <good.bin>'");
+                }
+                return Status::failure(
+                    ErrorCode::OtaRollbackFailed,
+                    "Original device UID '" + topology_uid + "' not found for rollback to '" + previous_version +
+                        "' and no EgoBoot recovery device detected; OrbbecSDK does not provide an automatic rollback API");
             }
-            // Reboot device so dual-slot bootloader falls back to previous image.
-            dev->reboot();
-            return Status::success("Device rebooted for firmware rollback");
+            bool in_recovery = false;
+            if (dev->isPropertySupported(OB_PROP_DEVICE_IN_RECOVERY_MODE_BOOL, OB_PERMISSION_READ)) {
+                in_recovery = dev->getBoolProperty(OB_PROP_DEVICE_IN_RECOVERY_MODE_BOOL);
+            }
+            if (in_recovery) {
+                return Status::failure(
+                    ErrorCode::OtaRollbackFailed,
+                    "Device '" + topology_uid + "' is in EgoBoot recovery mode; OrbbecSDK/single-slot firmware "
+                    "cannot automatically roll back to '" + previous_version +
+                        "' via reboot — re-flash a known-good .bin via 'ego-cli ota --image <good.bin>'");
+            }
+            // OrbbecSDK v2.9.0 / RPE1-2 single-slot firmware has no native rollback API; do not report fake rollback.
+            return Status::failure(
+                ErrorCode::OtaRollbackFailed,
+                "OrbbecSDK v2.9.0 / RPE1-2 single-slot firmware does not support automatic firmware rollback to '" +
+                    previous_version + "'; verify active firmware with 'ego-cli version' or re-flash a known-good .bin");
         } catch (const std::exception& ex) {
             return Status::failure(ErrorCode::OtaRollbackFailed, ex.what());
         }
@@ -906,6 +1115,7 @@ private:
 
     mutable std::mutex mutex_;
     mutable std::mutex state_cache_mutex_;
+    mutable std::condition_variable state_cache_cv_;
     std::unique_ptr<ob::Context> context_;
     std::unordered_map<std::string, std::shared_ptr<ob::Pipeline>> pipelines_;
     std::unordered_map<std::string, EgoStateReport> cached_ego_states_;

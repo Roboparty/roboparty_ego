@@ -6,7 +6,7 @@ on:
 
 jobs:
   build:
-    runs-on: [self-hosted, Linux, ARM64, "24.04"]
+    runs-on: ubuntu-24.04-arm
     permissions:
       contents: write
     steps:
@@ -14,12 +14,42 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install build dependencies
+      - name: Install host verification tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config dpkg-dev debhelper fakeroot \
-            libusb-1.0-0-dev libudev-dev lintian
+          sudo apt-get install -y --no-install-recommends dpkg-dev lintian
+
+      - name: Compliance and security check
+        run: |
+          set -euo pipefail
+          for req in LICENSE MAINTAINERS README.md README_cn.md; do
+            if [[ ! -f "$req" ]]; then
+              echo "::error::Missing required repository file: $req"
+              exit 1
+            fi
+          done
+          # Secret and internal keyword scan across tracked text files
+          if git grep -nI -E 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|BEGIN (RSA|OPENSSH|EC|DSA) PRIVATE KEY|A100 cluster|\b(10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|192\.168\.[0-9]{1,3}\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]{1,3}\.[0-9]{1,3})\b' -- ':!thirdparty/*' ':!.github/workflows/build-deb.yml'; then
+            echo "::error::Secret or internal network keyword detected in tracked files"
+            exit 1
+          fi
+          # Verify SPDX GPL-3.0 header on all tracked source files outside thirdparty/
+          missing_spdx=0
+          while IFS= read -r src; do
+            if ! head -n 5 "$src" | grep -q 'SPDX-License-Identifier: GPL-3\.0'; then
+              echo "::error file=$src::Missing SPDX-License-Identifier: GPL-3.0 header"
+              missing_spdx=1
+            fi
+          done < <(git ls-files '*.c' '*.cpp' '*.h' '*.hpp' '*.py' '*.sh' ':!thirdparty/*')
+          if [[ "$missing_spdx" -ne 0 ]]; then
+            exit 1
+          fi
+          # Verify no unapproved binary artifacts exist outside pinned thirdparty/ego-sdk/
+          untracked_bins=$(git ls-files '*.so' '*.so.*' '*.a' '*.bin' '*.hex' ':!thirdparty/ego-sdk/*' || true)
+          if [[ -n "$untracked_bins" ]]; then
+            echo "::error::Unapproved binary files found outside thirdparty/ego-sdk/: $untracked_bins"
+            exit 1
+          fi
 
       - name: Check version and package inputs
         run: |
@@ -31,17 +61,75 @@ jobs:
           echo "PKG_VERSION=$version" >> "$GITHUB_ENV"
           echo "DEB=ci-debs/roboparty-ego_${version}_arm64.deb" >> "$GITHUB_ENV"
 
-      - name: Build and verify arm64 deb
+      - name: Build arm64 deb in Ubuntu 20.04 baseline container
         run: |
-          ./scripts/build_deb.sh
-          root=$(mktemp -d "$RUNNER_TEMP/ego.XXXXXXXX")
-          trap 'rm -rf "$root"' EXIT
-          dpkg-deb -x "$DEB" "$root"
-          env -u LD_LIBRARY_PATH "$root/usr/bin/ego-cli" version --json | python3 -c '
-          import json, os, sys
-          info = json.load(sys.stdin)
-          if info["cli"] != os.environ["PKG_VERSION"] or info["sdk"] != info["cli"]:
-              sys.exit(f"Version mismatch: {info}")'
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work/roboparty_ego" \
+            -w /work/roboparty_ego \
+            -e DEBIAN_FRONTEND=noninteractive \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            ubuntu:20.04 \
+            bash -euo pipefail -c '
+              apt-get update -qq
+              apt-get install -y --no-install-recommends \
+                build-essential cmake ninja-build pkg-config dpkg-dev debhelper fakeroot \
+                libusb-1.0-0-dev libudev-dev binutils file ca-certificates
+              env -u CI ./scripts/build_deb.sh
+              chown -R "$HOST_UID:$HOST_GID" ci-debs
+              rm -rf debian/.debhelper debian/roboparty-ego debian/tmp debian/tmp-vendor \
+                debian/files debian/*.substvars obj-*
+            '
+
+      - name: Verify Lintian, ABI baseline, and Ubuntu 20.04/22.04/24.04 install
+        run: |
+          set -euo pipefail
+          echo "=== Package metadata ==="
+          dpkg-deb -I "$DEB"
+          echo "=== Noble Lintian gate ==="
+          DEB_VENDOR=Ubuntu lintian --profile ubuntu --fail-on error "$DEB"
+
+          echo "=== ABI baseline check (must install on Ubuntu 20.04/22.04/24.04) ==="
+          DEPS="$(dpkg-deb -f "$DEB" Depends)"
+          echo "Depends: $DEPS"
+          python3 - "$DEPS" <<'PY'
+          import re, sys
+
+          deps = sys.argv[1]
+          def parse_ver(s):
+              return tuple(int(x) for x in re.split(r'[.~+-]', s) if x.isdigit())
+
+          for pkg, max_ver in [("libc6", (2, 31)), ("libstdc++6", (10,))]:
+              m = re.search(rf'\b{re.escape(pkg)}\s*\(>=\s*([^)]+)\)', deps)
+              if m:
+                  v = parse_ver(m.group(1))
+                  if v > max_ver:
+                      sys.exit(f"ABI regression: {pkg} requires >= {m.group(1)}, exceeds Ubuntu 20.04 baseline {max_ver}")
+          print("PASS: Depends compatible with Ubuntu 20.04 / 22.04 / 24.04")
+          PY
+
+          echo "=== Multi-distro apt install + ego-cli smoke tests ==="
+          for img in ubuntu:20.04 ubuntu:22.04 ubuntu:24.04; do
+            echo "--- Testing $img ---"
+            out=$(docker run --rm \
+              -v "$GITHUB_WORKSPACE/$DEB:/tmp/roboparty-ego.deb:ro" \
+              -e DEBIAN_FRONTEND=noninteractive \
+              "$img" \
+              bash -euo pipefail -c '
+                apt-get update -qq >&2
+                apt-get install -y --no-install-recommends /tmp/roboparty-ego.deb >&2
+                env -u LD_LIBRARY_PATH /usr/bin/ego-cli version --json
+              ')
+            echo "$out"
+            python3 - "$out" "$PKG_VERSION" <<'PY'
+          import json, sys
+          info = json.loads(sys.argv[1])
+          expected = sys.argv[2]
+          if info.get("cli") != expected or info.get("sdk") != expected:
+              sys.exit(f"Version mismatch: got {info}, expected {expected}")
+          PY
+          done
 
       - uses: actions/upload-artifact@v4
         with:

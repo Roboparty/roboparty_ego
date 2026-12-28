@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (C) 2026 duanleedu
+# Copyright (C) 2026 wentywenty
 # Idempotent postinst for roboparty-ego (RL-12 / RL-19 / RL-30).
 set -eu
 

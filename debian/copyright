@@ -3,13 +3,40 @@ Upstream-Name: roboparty-ego
 Source: https://github.com/Roboparty/roboparty_ego
 
 Files: *
-Copyright: 2026 RoboParty Software BU
-License: Proprietary-RoboParty-Internal
- All rights reserved for RoboParty internal packaging, host SDK wrapper,
- CLI tools, and CI/CD automation unless otherwise noted per file.
+Copyright: 2026 duanleedu
+           2026 wentywenty
+License: GPL-3.0
+
+Files: debian/*
+Copyright: 2026 duanleedu
+           2026 wentywenty
+License: GPL-3.0
 
 Files: etc/udev/rules.d/90-ego.rules
 Copyright: 2024-2026 Orbbec Inc.
+License: MIT
+
+Files: thirdparty/ego-sdk/*
+Copyright: 2024-2026 Orbbec Inc.
+License: MIT
+Comment: Bundled upstream OrbbecSDK v2.9.0 ARM64 archive
+ (https://github.com/orbbec/OrbbecSDK_v2). Vendor SDK licensing is governed
+ by the terms bundled inside the archive; the project's GPL-3.0 license does
+ not supersede the vendor SDK terms.
+
+License: GPL-3.0
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, version 3 of the License.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ On Debian systems, the full text of the GNU General Public License
+ version 3 can be found in `/usr/share/common-licenses/GPL-3'.
+
 License: MIT
  Permission is hereby granted, free of charge, to any person obtaining a copy
  of this software and associated documentation files (the "Software"), to deal

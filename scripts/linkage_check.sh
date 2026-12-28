@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0
+# Copyright (C) 2026 duanleedu
+# Copyright (C) 2026 wentywenty
 # Stage 4 post-package verification: linkage, single-package layout, and no static libusb (RL-03 / RL-09 / RL-24).
 set -euo pipefail
 
